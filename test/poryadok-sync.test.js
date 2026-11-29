@@ -366,8 +366,10 @@ test('пункты и приказы владельца складываются
     'kremlin-need-n-1',
     'kremlin-need-need-render-api',
     'kremlin-need-need-academy',
-    'kremlin-order-t-1',
   ]);
+  assert.equal(payload.tasks.some((t) => t.externalId === 'kremlin-order-t-1'), false);
+  assert.equal(payload.tasks.some((t) => String(t.title).includes('Поправь экран')), false);
+  assert.equal(payload.tasks.some((t) => String(t.title).includes('Чужой приказ')), false);
   const academy = payload.tasks.find((t) => t.externalId === 'kremlin-need-need-academy');
   assert.equal(academy.status, 'Выполнено');
   assert.equal(academy.title, 'Одобрить Академию агентов: нажать «Да» в чатах Программирования и Тестировщика');
@@ -526,8 +528,9 @@ test('стартовый снимок уходит на приёмник без 
       'kremlin-need-n-1',
       'kremlin-need-need-render-api',
       'kremlin-need-need-academy',
-      'kremlin-order-t-1',
     ]);
+    assert.equal(hit.body.tasks.some((t) => t.externalId === 'kremlin-order-t-1'), false);
+    assert.equal(JSON.stringify(hit.body).includes('Сводка'), false);
     assert.equal(hit.body.tasks[0].status, 'В ожидании');
     assert.equal(hit.body.tasks[0].priority, 'Срочно');
     assert.equal(hit.body.tasks[1].status, 'Выполнено');
@@ -535,7 +538,7 @@ test('стартовый снимок уходит на приёмник без 
     assert.equal(hit.body.goals.length, 2);
     await delay(80);
     assert.equal(receiver.hits.length, 1);
-    assert.deepEqual(sync.publicStatus().lastCounts, { needs: 3, orders: 1, goals: 2 });
+    assert.deepEqual(sync.publicStatus().lastCounts, { needs: 3, orders: 0, goals: 2 });
   } finally {
     sync.stop();
     receiver.server.close();
@@ -640,7 +643,7 @@ test('после listen Кремль сам шлёт открытые пункт
   }
 });
 
-test('пункт и смена статуса приказа запускают отправку', async () => {
+test('нужда уходит в Порядок, прямое сообщение, пинг и тест нет', async () => {
   const receiver = await startReceiver();
   const uploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kremlin-sync-'));
   const boot = bootKremlin(childEnv({
@@ -740,6 +743,14 @@ test('пункт и смена статуса приказа запускают 
       answeredHit.body.tasks.find((task) => task.externalId === `kremlin-need-${yesNo.id}`).status,
       'Выполнено',
     );
+    assert.equal(
+      answeredHit.body.tasks.some((task) => String(task.title || '').startsWith('Ответ Арсения')),
+      false,
+    );
+    assert.equal(
+      answeredHit.body.tasks.some((task) => String(task.externalId || '').startsWith('kremlin-order-')),
+      false,
+    );
 
     const textNeed = await (await post('/api/needs', {
       what: 'Ответить текстом',
@@ -782,23 +793,32 @@ test('пункт и смена статуса приказа запускают 
       'Выполнено',
     );
 
+    const quiet = receiver.hits.length;
     const orderRes = await post('/api/task', {
       agent: 'dev',
-      text: 'Проверь синхронизацию',
+      text: 'Привет еще раз, пишу сейчас прямо с сайта',
       fromAgentId: 'owner',
     });
     const order = await orderRes.json();
     assert.equal(orderRes.status, 201);
-    const ordered = await waitUntil(() => {
-      const hit = receiver.hits.find((item) => item.body && item.body.tasks.some((task) => task.externalId === `kremlin-order-${order.id}` && task.status === 'В ожидании'));
-      return hit || null;
+    const pingRes = await post('/api/task', {
+      agent: 'dev',
+      text: 'Проверка связи',
+      fromAgentId: 'owner',
     });
-    const orderTask = ordered.body.tasks.find((task) => task.externalId === `kremlin-order-${order.id}`);
-    assert.equal(orderTask.priority, 'Средний');
-    assert.equal(orderTask.deadline, null);
-    assert.match(orderTask.description, /Исполнитель: 5\. Программирование/);
-
-    const quiet = receiver.hits.length;
+    assert.equal(pingRes.status, 201);
+    const tryRes = await post('/api/task', {
+      agent: 'army',
+      text: 'Тестирую связь',
+      fromAgentId: 'owner',
+    });
+    assert.equal(tryRes.status, 201);
+    const testRes = await post('/api/task', {
+      agent: 'qa',
+      text: 'тест',
+      fromAgentId: 'owner',
+    });
+    assert.equal(testRes.status, 201);
     const delegated = await post('/api/task', {
       agent: 'qa',
       text: 'Это поручение агента',
@@ -808,19 +828,101 @@ test('пункт и смена статуса приказа запускают 
     assert.equal(delegated.status, 201);
     await delay(180);
     assert.equal(receiver.hits.length, quiet);
-    assert.equal(receiver.hits.some((item) => item.body.tasks.some((task) => String(task.title).includes('Это поручение агента'))), false);
+    const sentTitles = receiver.hits.flatMap((item) => (item.body && item.body.tasks ? item.body.tasks.map((task) => task.title) : []));
+    assert.equal(sentTitles.includes('Привет еще раз, пишу сейчас прямо с сайта'), false);
+    assert.equal(sentTitles.includes('Проверка связи'), false);
+    assert.equal(sentTitles.includes('Тестирую связь'), false);
+    assert.equal(sentTitles.includes('тест'), false);
+    assert.equal(sentTitles.includes('Это поручение агента'), false);
+    assert.equal(receiver.hits.some((item) => item.body && item.body.tasks.some((task) => String(task.externalId) === `kremlin-order-${order.id}`)), false);
 
     await post(`/api/orders/${order.id}`, { status: 'accepted' });
     await post(`/api/orders/${order.id}`, { status: 'in_progress', progress: 25, note: 'смотрю' });
-    const moved = await waitUntil(() => {
-      const hit = receiver.hits.find((item) => item.body && item.body.tasks.some((task) => task.externalId === `kremlin-order-${order.id}` && task.status === 'В процессе'));
-      return hit || null;
-    });
-    assert.equal(moved.body.tasks.find((task) => task.externalId === `kremlin-order-${order.id}`).status, 'В процессе');
+    await delay(180);
+    assert.equal(receiver.hits.length, quiet);
+    assert.equal(receiver.hits.some((item) => item.body && item.body.tasks.some((task) => String(task.externalId || '').startsWith('kremlin-order-'))), false);
     assert.equal(boot.stderr().includes('ingest-secret'), false);
   } finally {
     await stopChild(boot.child);
     receiver.server.close();
     fs.rmSync(uploadDir, { recursive: true, force: true });
+  }
+});
+
+test('в Порядок уходит только реальная нужда владельца', () => {
+  const previousUrl = process.env.PUBLIC_URL;
+  delete process.env.PUBLIC_URL;
+  try {
+    const open = buildPayload({
+      agents: AGENTS,
+      needs: [
+        { id: 'n-real', what: 'Подписать акт', fromAgentId: 'finance', where: 'Ильинка', urgency: 'high', closedAt: null },
+        { id: 'n-word', what: 'тест', fromAgentId: 'qa', urgency: 'low' },
+        { id: 'n-en', what: ' test ', fromAgentId: 'qa', urgency: 'low' },
+        { id: 'n-prefix', what: 'ТЕСТ: вопрос с ответом текстом', fromAgentId: 'qa', urgency: 'low' },
+        { id: 'test-check', what: 'Проверочная нужда', fromAgentId: 'qa', urgency: 'low' },
+        { id: 'n-ping', what: 'Проверка связи', fromAgentId: 'dev', urgency: 'low' },
+        { id: 'n-try', what: 'Тестирую связь', fromAgentId: 'dev', urgency: 'low' },
+        { id: 'ping-dev-9', what: 'Служебный пинг', type: 'ping', fromAgentId: 'dev' },
+        { id: 'n-cancel', what: 'Отменённая нужда', status: 'cancelled', fromAgentId: 'finance' },
+        { id: 'n-kind', what: 'Кнопки да и нет', kind: 'test', fromAgentId: 'qa' },
+        { id: 'need-test-qa', what: 'Витрина', kind: 'test', fromAgentId: 'qa' },
+      ],
+      tasks: [
+        { id: 't-site', agent: 'dev', text: 'Привет еще раз, пишу сейчас прямо с сайта', fromAgentId: 'owner', orderStatus: 'sent' },
+        { id: 't-link', agent: 'dev', text: 'Если связь работает, ответь коротко', fromAgentId: 'owner', orderStatus: 'sent' },
+        { id: 't-answer', agent: 'finance', text: 'Ответ Арсения на «Подписать акт»: да', fromAgentId: 'owner', needId: 'n-real', orderStatus: 'sent' },
+        { id: 'ping-army-1', text: 'Проверка связи', type: 'ping' },
+        { id: 't-test', text: 'тест', fromAgentId: 'owner' },
+        { id: 'test-1', text: 'Проверочная задача', fromAgentId: 'owner' },
+        { id: 't-try', text: 'Тестирую связь', fromAgentId: 'owner' },
+      ],
+    }, [], '2026-11-29T00:00:00.000Z');
+    const ids = open.tasks.map((task) => task.externalId);
+    assert.ok(ids.includes('kremlin-need-n-real'));
+    assert.equal(open.tasks.find((task) => task.externalId === 'kremlin-need-n-real').status, 'В ожидании');
+    for (const id of [
+      'kremlin-need-n-word',
+      'kremlin-need-n-en',
+      'kremlin-need-n-prefix',
+      'kremlin-need-test-check',
+      'kremlin-need-n-ping',
+      'kremlin-need-n-try',
+      'kremlin-need-ping-dev-9',
+      'kremlin-need-n-cancel',
+      'kremlin-need-n-kind',
+      'kremlin-need-need-test-qa',
+      'kremlin-order-t-site',
+      'kremlin-order-t-link',
+      'kremlin-order-t-answer',
+      'kremlin-order-ping-army-1',
+      'kremlin-order-t-test',
+      'kremlin-order-test-1',
+      'kremlin-order-t-try',
+    ]) {
+      assert.equal(ids.includes(id), false, id);
+    }
+    const blob = JSON.stringify(open.tasks);
+    assert.equal(blob.includes('Ответ Арсения'), false);
+    assert.equal(blob.includes('прямо с сайта'), false);
+    assert.equal(blob.includes('Если связь работает'), false);
+    assert.equal(blob.includes('Проверка связи'), false);
+    assert.equal(blob.includes('Тестирую связь'), false);
+
+    const closed = buildPayload({
+      agents: AGENTS,
+      needs: [
+        { id: 'n-real', what: 'Подписать акт', fromAgentId: 'finance', where: 'Ильинка', urgency: 'high', closedAt: '2026-11-29T01:00:00.000Z' },
+      ],
+      tasks: [
+        { id: 't-answer', text: 'Ответ Арсения на «Подписать акт»: да', fromAgentId: 'owner', needId: 'n-real' },
+      ],
+    }, [], '2026-11-29T02:00:00.000Z');
+    assert.equal(closed.tasks.find((task) => task.externalId === 'kremlin-need-n-real').status, 'Выполнено');
+    assert.equal(closed.tasks.some((task) => String(task.externalId).startsWith('kremlin-order-')), false);
+    assert.equal(JSON.stringify(closed.tasks).includes('Ответ Арсения'), false);
+  } finally {
+    if (previousUrl === undefined) delete process.env.PUBLIC_URL;
+    else process.env.PUBLIC_URL = previousUrl;
   }
 });
