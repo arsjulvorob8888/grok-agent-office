@@ -11,7 +11,7 @@ const { deliveryCaption, answerDeliveryCaption } = require('./public/js/feed');
 const retry = require('./lib/outbox-retry');
 const { buildDashboard } = require('./lib/agent-dashboard');
 const { registerHeartbeat } = require('./lib/heartbeat');
-const { createPoryadokSync } = require('./lib/poryadok-sync');
+const { createPoryadokSync, isPoryadokNeed } = require('./lib/poryadok-sync');
 const { senderName } = require('./public/js/sender-label');
 const live = require('./lib/live-status');
 const usage = require('./lib/usage');
@@ -2610,7 +2610,7 @@ app.post('/api/needs', requireUserOrAgent, async (req, res) => {
     state.needs.unshift(item);
     resolveNeedsByEnv();
     store.noteNeed(item);
-    poryadokSync.schedule();
+    if (isPoryadokNeed(item)) poryadokSync.schedule();
     await store.flush();
     res.status(201).json(publicNeed(item));
   } catch (err) {
@@ -2625,7 +2625,7 @@ app.post('/api/needs/:id/confirm', requireAgentToken, async (req, res) => {
   if (!item) return res.status(404).json({ error: 'Пункт не найден' });
   item.checkedAt = new Date().toISOString();
   store.noteNeed(item);
-  poryadokSync.schedule();
+  if (isPoryadokNeed(item)) poryadokSync.schedule();
   await store.flush();
   res.json(publicNeed(item));
 });
@@ -2642,7 +2642,7 @@ app.post('/api/needs/:id/close', requireUserOrAgent, async (req, res) => {
   console.log(`need closed: ${item.id} by ${who.id}`);
   store.noteNeed(item);
   if (!isTestNeedItem(item)) {
-    poryadokSync.schedule();
+    if (isPoryadokNeed(item)) poryadokSync.schedule();
     await deliverNeedEvent({ item, type: 'close', text: needCloseText(item) });
   }
   await store.flush();
@@ -2682,7 +2682,7 @@ app.patch('/api/needs/:id', requireUserOrAgent, async (req, res) => {
   }
   item.updatedAt = new Date().toISOString();
   store.noteNeed(item);
-  if (!isTestNeedItem(item)) poryadokSync.schedule();
+  if (isPoryadokNeed(item)) poryadokSync.schedule();
   if (justClosed) await deliverNeedEvent({ item, type: 'close', text: needCloseText(item) });
   await store.flush();
   res.json(publicNeed(item, Date.now(), { includePrivate: hqPasswordOk(req) }));
@@ -3240,7 +3240,7 @@ function settleNeedAnswer(item, nowIso, partial) {
     item.closedAt = nowIso;
     item.closedBy = 'owner-answer';
   }
-  if (!isTestNeedItem(item)) poryadokSync.schedule();
+  if (isPoryadokNeed(item)) poryadokSync.schedule();
 }
 
 app.post('/api/needs/:id/answer', async (req, res) => {
@@ -3524,10 +3524,7 @@ app.post('/api/status', requireAgentToken, async (req, res) => {
       }, { force: true, creditAgent: agent });
       task.result = body.result;
       task.status = 'выполнена';
-      if (before !== 'выполнена') {
-        countedCompletion = true;
-        poryadokSync.schedule();
-      }
+      if (before !== 'выполнена') countedCompletion = true;
       if (body.result.trim()) {
         addMessage({
           id: `result:${task.id}`,
@@ -3570,7 +3567,6 @@ app.post('/api/orders/:id', requireAgentToken, async (req, res) => {
   try {
     const input = parseOrderUpdate(req.body);
     const result = applyOrderUpdate(task, input);
-    if (result.changed && (task.orderStatus === 'done' || task.orderStatus === 'failed')) poryadokSync.schedule();
     await store.flush();
     return res.json({ ok: true, unchanged: !result.changed, task: publicTask(task) });
   } catch (err) {
@@ -3693,7 +3689,6 @@ app.post('/api/agents/:id/orders/:orderId', requireAppPassword, async (req, res)
   try {
     const input = parseOrderUpdate(req.body);
     const result = applyOrderUpdate(task, input);
-    if (result.changed && (task.orderStatus === 'done' || task.orderStatus === 'failed')) poryadokSync.schedule();
     await store.flush();
     return res.json({ ok: true, unchanged: !result.changed, task: publicTask(task) });
   } catch (err) {
