@@ -306,3 +306,129 @@ test('обзор не показывает устаревший now, когда 
     agent.now = 'Жду задач';
   }
 });
+
+async function openHashPage() {
+  const page = await browser.newPage();
+  await page.setRequestInterception(true);
+  page.on('request', (req) => {
+    const url = req.url();
+    if (url.includes('fonts.gstatic.com') || url.includes('fonts.googleapis.com')) req.abort();
+    else req.continue();
+  });
+  await page.evaluateOnNewDocument(() => {
+    try { localStorage.setItem('needsSnoozeUntil', String(Date.now() + 60 * 60 * 1000)); } catch (_) { /* кадр без хранилища */ }
+    const push = history.pushState;
+    window.__historyPushes = 0;
+    history.pushState = function () {
+      window.__historyPushes += 1;
+      return push.apply(this, arguments);
+    };
+  });
+  await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1 });
+  return page;
+}
+
+test('прямая ссылка архивного дашборда не открывает экран и стирает хэш', { timeout: 30000 }, async () => {
+  const page = await openHashPage();
+  try {
+    await page.goto(`${base}/#agent=trading&view=dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => {
+      const roster = document.querySelector('#roster .chip');
+      if (document.querySelector('#agentDash.open')) return true;
+      return !!(roster && location.hash === '' && !document.querySelector('#panel.open'));
+    }, { timeout: 8000 });
+    const view = await page.evaluate(() => ({
+      hash: location.hash,
+      dash: !!document.querySelector('#agentDash.open'),
+      panel: !!document.querySelector('#panel.open'),
+      pushes: window.__historyPushes,
+    }));
+    assert.equal(view.dash, false);
+    assert.equal(view.panel, false);
+    assert.equal(view.hash, '');
+    assert.equal(view.pushes, 0);
+  } finally {
+    await page.close();
+  }
+});
+
+test('хэш архивного агента заменяется без новой записи, Назад остаётся на карте', { timeout: 30000 }, async () => {
+  const page = await openHashPage();
+  try {
+    await page.goto(`${base}/`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#roster .chip', { timeout: 8000 });
+    const before = await page.evaluate(() => ({ len: history.length, pushes: window.__historyPushes }));
+    await page.evaluate(() => { location.hash = 'agent=trading&view=dashboard'; });
+    await page.waitForFunction(() => {
+      return !!document.querySelector('#agentDash.open') || location.hash === '';
+    }, { timeout: 4000 });
+    const mid = await page.evaluate(() => ({
+      len: history.length,
+      pushes: window.__historyPushes,
+      hash: location.hash,
+      dash: !!document.querySelector('#agentDash.open'),
+      panel: !!document.querySelector('#panel.open'),
+    }));
+    assert.equal(mid.dash, false);
+    assert.equal(mid.panel, false);
+    assert.equal(mid.hash, '');
+    assert.equal(mid.pushes, before.pushes);
+    assert.equal(mid.len, before.len + 1);
+
+    await page.goBack({ waitUntil: 'domcontentloaded' });
+    const back = await page.evaluate(() => ({
+      hash: location.hash,
+      dash: !!document.querySelector('#agentDash.open'),
+      panel: !!document.querySelector('#panel.open'),
+      onSite: location.href.startsWith('http'),
+    }));
+    assert.equal(back.hash, '');
+    assert.equal(back.dash, false);
+    assert.equal(back.panel, false);
+    assert.equal(back.onSite, true);
+  } finally {
+    await page.close();
+  }
+});
+
+test('неизвестный и архивный агент из хэша не открывают панель', { timeout: 30000 }, async () => {
+  const page = await openHashPage();
+  try {
+    await page.goto(`${base}/`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#roster .chip', { timeout: 8000 });
+
+    await page.evaluate(() => { location.hash = 'agent=biz'; });
+    await page.waitForFunction(() => {
+      return !!document.querySelector('#panel.open')
+        || !!document.querySelector('#agentDash.open')
+        || location.hash === '';
+    }, { timeout: 4000 });
+    let view = await page.evaluate(() => ({
+      hash: location.hash,
+      dash: !!document.querySelector('#agentDash.open'),
+      panel: !!document.querySelector('#panel.open'),
+      agent: document.querySelector('#panel') ? document.querySelector('#panel').dataset.agent || '' : '',
+    }));
+    assert.equal(view.panel, false);
+    assert.equal(view.dash, false);
+    assert.equal(view.hash, '');
+    assert.equal(view.agent, '');
+
+    await page.evaluate(() => { location.hash = 'agent=no-such-agent&view=dashboard'; });
+    await page.waitForFunction(() => {
+      return !!document.querySelector('#agentDash.open')
+        || !!document.querySelector('#panel.open')
+        || location.hash === '';
+    }, { timeout: 4000 });
+    view = await page.evaluate(() => ({
+      hash: location.hash,
+      dash: !!document.querySelector('#agentDash.open'),
+      panel: !!document.querySelector('#panel.open'),
+    }));
+    assert.equal(view.dash, false);
+    assert.equal(view.panel, false);
+    assert.equal(view.hash, '');
+  } finally {
+    await page.close();
+  }
+});

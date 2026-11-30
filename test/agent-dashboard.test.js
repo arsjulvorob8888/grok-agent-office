@@ -355,6 +355,25 @@ test('GET дашборда неизвестного агента — 404', async
   assert.equal(res.body.error, 'Неизвестный агент');
 });
 
+test('GET дашборда архивного агента — 404, карточка в state остаётся', async () => {
+  for (const id of ['trading', 'biz', 'lang']) {
+    const hidden = await json(`/api/agents/${id}/dashboard`);
+    assert.equal(hidden.status, 404, id);
+    assert.deepEqual(hidden.body, { error: 'Неизвестный агент' });
+  }
+  const live = await json('/api/agents/army/dashboard');
+  assert.equal(live.status, 200);
+  assert.equal(live.body.agent.id, 'army');
+
+  const state = await json('/api/state');
+  assert.equal(state.status, 200);
+  for (const id of ['trading', 'biz', 'lang']) {
+    const agent = state.body.agents.find((item) => item.id === id);
+    assert.ok(agent, id);
+    assert.equal(agent.archived, true, id);
+  }
+});
+
 test('GET дашборда отдаёт задачи агента и не содержит секретов', async () => {
   const created = await json('/api/task', {
     method: 'POST',
