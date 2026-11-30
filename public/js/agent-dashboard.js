@@ -238,9 +238,14 @@
     if (button) button.setAttribute('aria-expanded', 'true');
     const collapse = document.getElementById('dashCollapse');
     if (collapse) collapse.focus();
-    requestAnimationFrame(() => {
-      if (open) root.classList.add('open');
-    });
+    const token = frame;
+    const paint = () => {
+      if (token !== frame || !open) return;
+      root.classList.add('open');
+    };
+    // Кадр может не прийти, если вкладка скрыта: без класса экран так и не откроется.
+    requestAnimationFrame(paint);
+    window.setTimeout(paint, 48);
   }
 
   function hide() {
