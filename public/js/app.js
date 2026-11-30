@@ -86,6 +86,7 @@
     needsReady: false,
     panelScrollTo: '',
     archivedIds: new Set(),
+    rosterReady: false,
     deputies: [],
     peekId: null,
     roomId: null,
@@ -2556,7 +2557,15 @@
     if (S.selected === id && $('#panel').classList.contains('open')) return;
     select(id);
   }
-  window.Office = { openOrder, showAgent };
+  // Тот же список, что S.archivedIds из /api/state. null, пока состав ещё не приехал.
+  function agentRoster() {
+    if (!S.rosterReady) return null;
+    return {
+      archivedIds: S.archivedIds,
+      visibleIds: new Set(S.agents.map((a) => a.id)),
+    };
+  }
+  window.Office = { openOrder, showAgent, agentRoster };
 
   // ── Загрузка состояния ───────────────────────────────────────────────────
   async function loadState() {
@@ -2604,6 +2613,7 @@
         renderPanel({ preserveScroll: true });
       }
     }
+    S.rosterReady = true;
     document.dispatchEvent(new CustomEvent('officestate', { detail: data }));
     if (!S.loaded) {
       S.loaded = true;

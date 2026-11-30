@@ -93,6 +93,35 @@
     if (office && typeof office.showAgent === 'function') office.showAgent(id);
   }
 
+  function agentRoster() {
+    const office = window.Office;
+    if (!office || typeof office.agentRoster !== 'function') return null;
+    return office.agentRoster();
+  }
+
+  // Прямая ссылка на архив или неизвестный id не должна оставлять запись в истории.
+  function forgetHash() {
+    if (!location.hash) return;
+    history.replaceState(null, '', `${location.pathname}${location.search}`);
+  }
+
+  function showMap() {
+    const panel = document.getElementById('panel');
+    if (panel && panel.classList.contains('open')) {
+      const close = document.getElementById('pClose');
+      if (close) close.click();
+    }
+    if (open) hide();
+  }
+
+  let rosterSeen = false;
+
+  function hashAgentHidden(id) {
+    const known = agentRoster();
+    if (!known) return null;
+    return known.archivedIds.has(id) || !known.visibleIds.has(id);
+  }
+
   function fmtTime(iso) {
     const t = Date.parse(iso);
     if (!Number.isFinite(t)) return '';
@@ -209,9 +238,14 @@
     if (button) button.setAttribute('aria-expanded', 'true');
     const collapse = document.getElementById('dashCollapse');
     if (collapse) collapse.focus();
-    requestAnimationFrame(() => {
-      if (open) root.classList.add('open');
-    });
+    const token = frame;
+    const paint = () => {
+      if (token !== frame || !open) return;
+      root.classList.add('open');
+    };
+    // Кадр может не прийти, если вкладка скрыта: без класса экран так и не откроется.
+    requestAnimationFrame(paint);
+    window.setTimeout(paint, 48);
   }
 
   function hide() {
@@ -266,11 +300,29 @@
 
   function applyHash() {
     const hash = readHash();
-    if (hash.view === 'dashboard' && hash.agent) openDash(hash.agent, hash.tab, 'quiet');
+    if (!hash.agent) {
+      hide();
+      return;
+    }
+    // Хэш может прийти раньше /api/state: пока состав неизвестен, экран не трогаем.
+    const hidden = hashAgentHidden(hash.agent);
+    if (hidden == null) return;
+    if (hidden) {
+      showMap();
+      forgetHash();
+      return;
+    }
+    if (hash.view === 'dashboard') openDash(hash.agent, hash.tab, 'quiet');
     else {
-      if (hash.agent) revealPanel(hash.agent);
+      revealPanel(hash.agent);
       hide();
     }
+  }
+
+  function onOfficeState() {
+    if (rosterSeen || !agentRoster()) return;
+    rosterSeen = true;
+    applyHash();
   }
 
   async function load() {
@@ -712,8 +764,10 @@
     if (panel) new MutationObserver(ensureButton).observe(panel, { childList: true, subtree: true });
     window.addEventListener('popstate', applyHash);
     window.addEventListener('hashchange', applyHash);
+    document.addEventListener('officestate', onOfficeState);
     window.addEventListener('keydown', onKey, true);
     window.setInterval(() => { if (open) load(); }, 4000);
+    if (agentRoster()) rosterSeen = true;
     applyHash();
   }
 

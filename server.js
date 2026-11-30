@@ -3665,7 +3665,8 @@ streamHub.registerStream(app, hub);
 // даже если старт был раньше окна ACTIVITY_WINDOW_MIN.
 app.get('/api/agents/:id/dashboard', (req, res) => {
   const agent = findAgent(String(req.params.id || ''));
-  if (!agent) return res.status(404).json({ error: 'Неизвестный агент' });
+  // Архив для прямой ссылки — как несуществующий id. Карточка и история остаются в state.
+  if (!agent || agent.archived) return res.status(404).json({ error: 'Неизвестный агент' });
   const activity = activityFor(agent, state.tasks, Date.now(), activeWindowMs(), activityExtras());
   const view = buildDashboard({
     agent: { ...agent, number: agentNumber(agent) },
