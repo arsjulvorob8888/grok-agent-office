@@ -120,11 +120,7 @@ test('карта, окно задачи, журнал, переписка и о�
       await page.waitForSelector('#processes.open', { timeout: 8000 });
       const expand = await page.$('#panel.open .dash-expand');
       if (expand) {
-        // Щелчок по центру может попасть в соседнюю панель. Жмём саму кнопку.
-        await page.evaluate(() => {
-          const button = document.querySelector('#panel.open .dash-expand');
-          if (button) button.click();
-        });
+        await expand.click();
         await page.waitForSelector('#agentDash.open', { timeout: 8000 });
       }
       const seen = await page.evaluate(() => {

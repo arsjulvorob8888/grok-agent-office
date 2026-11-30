@@ -238,14 +238,9 @@
     if (button) button.setAttribute('aria-expanded', 'true');
     const collapse = document.getElementById('dashCollapse');
     if (collapse) collapse.focus();
-    const token = frame;
-    const paint = () => {
-      if (token !== frame || !open) return;
-      root.classList.add('open');
-    };
-    // Кадр может не прийти, если вкладка скрыта: без класса экран так и не откроется.
-    requestAnimationFrame(paint);
-    window.setTimeout(paint, 48);
+    requestAnimationFrame(() => {
+      if (open) root.classList.add('open');
+    });
   }
 
   function hide() {
@@ -282,6 +277,12 @@
       ownsHistory = true;
     } else if (mode === 'replace') writeHash('replace');
     else anchorDirectLink();
+    // Слушатель хэша может прийти со старым пустым адресом и снять класс до кадра.
+    // Кнопка уже выбрала этого агента: экран остаётся открытым.
+    open = true;
+    root.hidden = false;
+    root.setAttribute('aria-hidden', 'false');
+    root.classList.add('open');
     load();
   }
 
