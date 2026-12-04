@@ -454,6 +454,8 @@ body.hier-on #journal{display:none}
 .chip-events{display:flex;flex-direction:column;gap:2px;width:100%;max-width:168px}
 .chip-events[hidden]{display:none !important}
 .chip-event{font-size:9px;font-weight:700;line-height:1.25;color:#d7e6da;text-align:center;white-space:normal}
+.chip:has(.chip-events:not([hidden])){width:auto;min-width:70px;max-width:168px}
+.chip:has(.chip-events:not([hidden])) .cn{max-width:156px}
 .chip.sub{width:64px;margin-top:8px}
 .chip.sub .av{width:36px;height:36px;border-radius:11px}
 .chip.sub .cn{font-size:9.5px;max-width:60px}

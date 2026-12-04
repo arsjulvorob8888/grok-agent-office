@@ -102,6 +102,7 @@ curl -sS -X POST "$PUBLIC_URL/api/messages" \
 | Темщик · Кремль | `temshik` |
 | Тестировщик ПО · Кремль | `qa` |
 | Советник · Кремль | `advisor` |
+| Мудрец · Кремль | `sage` |
 | Соцсети · Кремль | `social` |
 | Business Adviser | `biz` |
 | Военная служба · Кремль | `army` |

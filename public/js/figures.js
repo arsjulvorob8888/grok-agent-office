@@ -194,6 +194,11 @@
       hair: HAIR.bob('#3a241c'),
       extra: `<g transform="translate(14,-36) rotate(8)"><rect x="0" y="0" width="12" height="18" rx="2" fill="#1c1224" stroke="#f0abfc" stroke-width="1"/><rect x="1.6" y="2.2" width="8.8" height="11.5" rx="1" fill="#4a044e"/><path d="M4.1,7.4c0,-1.5 1.2,-2.1 1.8,-1 .6,-1.1 1.8,-.5 1.8,1.1 0,1.5-1.8,2.8-1.8,2.8s-1.8,-1.3-1.8,-2.9z" fill="#fb7185"/></g>`,
     }),
+    sage: () => generic({
+      top: '#1e3a5f', shirt: '#f7f1e4', pants: '#142033', glasses: true,
+      hair: HAIR.short('#3a2a22'),
+      extra: `<g transform="translate(-30,-36) rotate(-12)"><path d="M2,1 h12 a2,2 0 0 1 2,2 v16 a2,2 0 0 1 -2,2 h-12 z" fill="#f4efe4" stroke="#1e3a5f"/><path d="M8,1 v20" stroke="#1e3a5f" stroke-width="1"/><path d="M4,7 h3 M4,10 h3 M10,7 h3 M10,10 h3" stroke="#8a6a3b" stroke-width=".8"/></g>`,
+    }),
     advisor: () => generic({
       top: '#7c2d3a', shirt: '#fff8ea', tie: '#f5c451', pants: '#2a1218',
       hair: HAIR.short('#3a2a22'),

@@ -4,8 +4,9 @@
 
   // ── Настройки клиента ────────────────────────────────────────────────────
   // Ростер приходит с сервера. На карте только главные здания: заместители
-  // (parentId) сидят в помещении родителя, советник — в помещении Кремля
-  // (ROOM_OF, у него нет parentId, но он в links у grok). Иерархия не меняется.
+  // (parentId) сидят в помещении родителя, советник и мудрец — в помещении Кремля
+  // (ROOM_OF, у них нет parentId, но они в links у grok). Иерархия не меняется.
+  // Мудрец в нижней полосе не сидит: его ход пишется под чипом Кремля.
   const CONFIG = {
     pollMs: 4000,
     mainId: 'grok',
@@ -206,9 +207,27 @@
     health: [556, 620],
   };
   // Кто сидит внутри чужого здания и на карте не рисуется.
-  const ROOM_OF = { advisor: 'grok' };
+  // Мудрец — как Советник: без своего здания, внутри Кремля.
+  const ROOM_OF = { advisor: 'grok', sage: 'grok' };
+  function isSage(a) {
+    if (!a) return false;
+    if (a.id === 'sage') return true;
+    const name = String(a.name || '').replace(/\s+/g, ' ').trim().toLowerCase().replace(/\s*·\s*/g, ' · ');
+    return name === 'мудрец' || name === 'мудрец · кремль';
+  }
+  function syncRoomOf(list) {
+    for (const key of Object.keys(ROOM_OF)) {
+      if (key !== 'advisor' && key !== 'sage') delete ROOM_OF[key];
+    }
+    ROOM_OF.advisor = 'grok';
+    ROOM_OF.sage = 'grok';
+    for (const agent of list || []) {
+      if (isSage(agent)) ROOM_OF[agent.id] = CONFIG.mainId;
+    }
+  }
   const roomHostId = (a) => {
     if (!a) return null;
+    if (isSage(a)) return CONFIG.mainId;
     if (a.parentId) return a.parentId;
     return ROOM_OF[a.id] || null;
   };
@@ -850,6 +869,7 @@
     return 2;
   }
   function rosterAgents() {
+    syncRoomOf(S.agents);
     const list = S.agents.filter((a) => (window.AgentStatus && AgentStatus.inBottomRoster
       ? AgentStatus.inBottomRoster(a, ROOM_OF)
       : onMap(a))).sort(cmpNum);
@@ -984,15 +1004,36 @@
       dots.innerHTML = html;
     }
   }
-  function paintGuestEvents(chip) {
+  function guestShortName(agent) {
+    return plainName(agent).replace(/\s*·\s*Кремль\s*$/u, '').trim();
+  }
+  function guestEventBody(agent) {
+    if (activityMode(agent) !== 'working') return '';
+    const caption = window.AgentStatus && AgentStatus.chipCaption ? AgentStatus.chipCaption(agent) : '';
+    return String(caption || '').replace(/\s+/g, ' ').trim();
+  }
+  function paintGuestEvents(chip, host) {
     const box = chip.querySelector('.chip-events');
     if (!box) return;
-    // Doing гостя не переносится на чип начальника: у каждого только своё.
-    if (box.dataset.sig !== '') {
-      box.dataset.sig = '';
-      box.innerHTML = '';
+    // Ход гостя не копируется на чужой чип. Исключение — Мудрец в Кремле:
+    // своего чипа у него нет, строка живёт под Кремлём.
+    const lines = [];
+    if (host && host.id === CONFIG.mainId) {
+      for (const guest of roomGuests(host.id)) {
+        if (!isSage(guest)) continue;
+        if (window.AgentStatus && AgentStatus.inBottomRoster(guest, ROOM_OF)) continue;
+        const text = guestEventBody(guest);
+        if (!text) continue;
+        const who = guestShortName(guest) || guest.id;
+        lines.push(`Кремль · ${who}: ${text}`);
+      }
     }
-    box.hidden = true;
+    const sig = lines.join('\n');
+    if (box.dataset.sig !== sig) {
+      box.dataset.sig = sig;
+      box.innerHTML = lines.map((line) => `<span class="chip-event">${esc(line)}</span>`).join('');
+    }
+    box.hidden = lines.length === 0;
   }
   function buildMiniDots() {
     $('#miniDots').innerHTML = S.agents.filter(onMap).map((a) => `<circle class="mini-dot" cx="${a.x}" cy="${a.y}" r="18" fill="${a.color}" opacity=".8"/>`).join('');
@@ -2575,6 +2616,7 @@
     const incoming = (data.agents || []).filter((a) => a && a.id);
     S.archivedIds = new Set(incoming.filter((a) => a.archived).map((a) => a.id));
     const agents = incoming.filter((a) => !a.archived);
+    syncRoomOf(agents);
     S.deputies = incoming.filter((a) => a.archived && a.parentId);
     for (const a of agents) {
       a.x = Number.isFinite(a.x) ? a.x : 800; a.y = Number.isFinite(a.y) ? a.y : 540;

@@ -87,7 +87,8 @@
     return task;
   }
 
-  // Советник сидит в Кремле, но остаётся в нижней панели. Замы и архив — нет.
+  // Советник сидит в Кремле, но остаётся в нижней панели.
+  // Мудрец, замы и архив в полосу не входят: их ход не дублируется своим чипом.
   function inBottomRoster(agent, roomOf) {
     if (!agent || agent.archived || agent.vacant) return false;
     if (agent.parentId) return false;
