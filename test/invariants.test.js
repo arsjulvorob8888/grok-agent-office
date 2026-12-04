@@ -93,10 +93,11 @@ test('чип показывает только собственный doing аг
 });
 
 test('советник есть в нижней панели, замы Финансов и репетитор — нет', () => {
-  const roomOf = { advisor: 'grok' };
+  const roomOf = { advisor: 'grok', sage: 'grok' };
   const roster = [
     { id: 'grok', name: 'Путин' },
     { id: 'advisor', name: 'Советник Путина' },
+    { id: 'sage', name: 'Мудрец' },
     { id: 'finance', name: 'Финансы' },
     { id: 'invest', name: 'Инвестиции', parentId: 'finance' },
     { id: 'trading', name: 'Трейдинг', parentId: 'finance', archived: true },
@@ -107,6 +108,7 @@ test('советник есть в нижней панели, замы Фина�
   ];
   const ids = roster.filter((agent) => Status.inBottomRoster(agent, roomOf)).map((agent) => agent.id);
   assert.equal(ids.includes('advisor'), true);
+  assert.equal(ids.includes('sage'), false);
   assert.equal(ids.includes('grok'), true);
   assert.equal(ids.includes('finance'), true);
   assert.equal(ids.includes('blog'), true);

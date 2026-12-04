@@ -297,7 +297,8 @@ test('неизвестный агент создаётся на лету и по
   const a = st.body.agents.find((x) => x.id === 'crypto');
   assert.equal(a.name, 'Крипта');
   assert.equal(a.status, 'working');
-  assert.equal(a.number, '14');
+  // 14 — Мудрец в помещении Кремля. Следующее направление получает 15.
+  assert.equal(a.number, '15');
   assert.equal(a.archived, false);
   assert.ok(Number.isFinite(a.x) && Number.isFinite(a.y));
   assert.ok(st.body.agents.find((x) => x.id === 'grok').links.includes('crypto'));

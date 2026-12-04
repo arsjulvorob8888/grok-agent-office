@@ -60,7 +60,7 @@ const STATUS_LABELS = {
 // x / y — координаты на карте (холст 1600×1100, север сверху, Кремль ≈ 800×540).
 // kind — тип фигурки на клиенте: putin, army, poker, trading, devops, dev, qa,
 //        temshik, blog, finance, invest, analyst, lang, biz, advisor, social,
-//        routines, health, vacant, generic.
+//        routines, health, sage, vacant, generic.
 // tier — main (Путин), dept (направление), sub (помощник, parentId), extra (союзник).
 // Номер на карте — среди видимых агентов, без пропусков. Помощники Финансов: 7.1, 7.2.
 // trading, biz и lang в архиве и на экран не выходят. Карточка 7.1 — invest,
@@ -82,7 +82,7 @@ const SEED_AGENTS = [
     grokAgentId: '8b9d4ad0-4222-49a8-84b4-b125d3b7ec01',
     x: 800,
     y: 540,
-    links: ['army', 'poker', 'devops', 'dev', 'qa', 'temshik', 'blog', 'finance', 'advisor', 'social', 'routines', 'health'],
+    links: ['army', 'poker', 'devops', 'dev', 'qa', 'temshik', 'blog', 'finance', 'advisor', 'sage', 'social', 'routines', 'health'],
     responsibilities: [
       'Принимает задачи и распределяет их по направлениям',
       'Следит за сроками и качеством результатов',
@@ -428,6 +428,27 @@ const SEED_AGENTS = [
       'Следит за режимом, сном и восстановлением',
       'Готовит спокойные планы тренировок',
       'Собирает короткие сводки по самочувствию',
+    ],
+  },
+  // Наставник по чтению. Без parentId, как Советник: в иерархии висит на Путине.
+  // Отдельного здания нет. Витрина ROOM_OF сажает его в помещение Кремля.
+  {
+    id: 'sage',
+    name: 'Мудрец',
+    color: '#1e3a5f',
+    accent: '#f3e6c4',
+    role: 'Наставник по чтению',
+    district: 'Кремль',
+    kind: 'sage',
+    tier: 'dept',
+    order: 14,
+    x: 800,
+    y: 540,
+    links: [],
+    responsibilities: [
+      'Ведёт чтение и разбирает главы',
+      'Объясняет трудные места простым языком',
+      'Собирает короткие заметки к прочитанному',
     ],
   },
 ];
