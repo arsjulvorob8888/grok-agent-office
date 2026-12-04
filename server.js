@@ -19,6 +19,7 @@ const streamHub = require('./lib/stream');
 const delivery = require('./lib/delivery');
 const linkCheck = require('./lib/link-check');
 const agentTokens = require('./lib/agent-tokens');
+const readerAnswers = require('./lib/reader-answers');
 const { isSilentTask } = require('./public/js/task-rules');
 const { PROFILE_ALIASES } = require('./lib/agent-aliases');
 
@@ -2379,7 +2380,10 @@ app.use((req, res, next) => {
     try {
       const method = req.method;
       if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return;
-      if (res.statusCode >= 200 && res.statusCode < 300 && String(req.originalUrl || req.url || '').startsWith('/api/')) {
+      const urlPath = String(req.originalUrl || req.url || '').split('?')[0];
+      // Ящик читалки не меняет карту и не будит публичный поток.
+      if (urlPath === '/api/reader/answers' || urlPath === '/api/reader/answers/ack') return;
+      if (res.statusCode >= 200 && res.statusCode < 300 && urlPath.startsWith('/api/')) {
         hub.publish();
       }
     } catch (_) { /* поток не должен ломать ответ */ }
@@ -2389,6 +2393,44 @@ app.use((req, res, next) => {
 
 app.get('/healthz', (_req, res) => {
   res.status(200).type('text/plain').send('ok');
+});
+
+function readerFail(res, result) {
+  res.setHeader('Cache-Control', 'no-store');
+  return res.status(result.status).json({ error: result.error });
+}
+
+app.post('/api/reader/answers/ack', async (req, res) => {
+  const auth = readerAnswers.authorize(req.get('authorization'), process.env.READER_ANSWERS_READ_TOKEN);
+  if (!auth.ok) return readerFail(res, auth);
+  const parsed = readerAnswers.validateAck(req.body);
+  if (!parsed.ok) return readerFail(res, parsed);
+  const saved = await store.ackReaderAnswers(parsed.ids);
+  if (!saved || saved.unavailable) return readerFail(res, { status: 503, error: 'Хранилище недоступно' });
+  res.setHeader('Cache-Control', 'no-store');
+  return res.json({ ok: true, acked: saved.acked });
+});
+
+app.post('/api/reader/answers', async (req, res) => {
+  const auth = readerAnswers.authorize(req.get('authorization'), process.env.READER_ANSWERS_WRITE_TOKEN);
+  if (!auth.ok) return readerFail(res, auth);
+  const parsed = readerAnswers.validateWrite(req.body);
+  if (!parsed.ok) return readerFail(res, parsed);
+  const saved = await store.saveReaderAnswer(parsed);
+  if (!saved || saved.unavailable) return readerFail(res, { status: 503, error: 'Хранилище недоступно' });
+  res.setHeader('Cache-Control', 'no-store');
+  return res.status(saved.inserted ? 201 : 200).json({ ok: true, request_id: parsed.requestId });
+});
+
+app.get('/api/reader/answers', async (req, res) => {
+  const auth = readerAnswers.authorize(req.get('authorization'), process.env.READER_ANSWERS_READ_TOKEN);
+  if (!auth.ok) return readerFail(res, auth);
+  const since = readerAnswers.parseSince(req.query ? req.query.since : undefined);
+  if (!since.ok) return readerFail(res, since);
+  const listed = await store.listReaderAnswers(since.since);
+  if (!listed || listed.unavailable) return readerFail(res, { status: 503, error: 'Хранилище недоступно' });
+  res.setHeader('Cache-Control', 'no-store');
+  return res.json({ answers: listed.answers });
 });
 
 function deliveryAuthorized(req) {

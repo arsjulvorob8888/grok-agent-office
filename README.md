@@ -45,6 +45,8 @@ APP_PASSWORD=secret AGENT_TOKEN=dev-token PORT=3000 npm start
 | `APP_PASSWORD` | Пароль посетителя для постановки задач. Проверяется по заголовку `x-app-password`. В Blueprint задаётся вручную (`sync: false`). |
 | `AGENT_TOKEN` | Общий секрет агентов в заголовке `x-agent-token`, пока у агента нет своего токена. После выпуска личного общий для этого агента больше не принимается. В Blueprint генерируется автоматически (`generateValue: true`). |
 | `AGENT_STATUS_TOKEN` | Отдельный секрет живого статуса `POST /api/agent-status` (заголовок `Authorization: Bearer`). Не равен `AGENT_TOKEN` и `APP_PASSWORD`. В Blueprint задаётся вручную (`sync: false`). |
+| `READER_ANSWERS_WRITE_TOKEN` | Bearer для `POST /api/reader/answers`. Рутина кладёт ответ читалки в ящик. Не равен токену чтения. В Blueprint ключа нет, значение задаётся на сервисе вручную. В репозиторий не кладётся. |
+| `READER_ANSWERS_READ_TOKEN` | Bearer для `GET /api/reader/answers` и `POST /api/reader/answers/ack`. Реле забирает ответы. Токен записи этот путь не открывает. В Blueprint ключа нет. |
 | `KREMLIN_WEBHOOK_URL` | URL рутины «Кремль: входящие с сайта». Если пустой, события только лежат в очереди агента, ничего не теряется. |
 | `KREMLIN_WEBHOOK_KEY` | Ключ этой рутины. Голый ключ уходит как `Authorization: Bearer <ключ>`. Если значение уже начинается со схемы `Bearer ` или `Basic ` (без учёта регистра) либо с `Authorization:`, префикс `Authorization:` срезается и остаток уходит в заголовок как есть. В `x-webhook-key` всегда голый ключ, без схемы. Ключ в лог не пишется. |
 | `KREMLIN_WEBHOOK_HEADER` | Необязательно. Рутина ждёт `Authorization`, этот заголовок отправляется всегда. Если здесь другое имя (не `Authorization` и не `x-webhook-key`), то же значение дублируется и в него. |
@@ -61,6 +63,15 @@ APP_PASSWORD=secret AGENT_TOKEN=dev-token PORT=3000 npm start
 | `NEEDS_DETAILS_JSON` | Необязательно. JSON-объект с текстами вопросов для посевных пунктов. Ключ — id пункта. Репозиторий публичный: сами вопросы сюда не кладутся, только в переменную. |
 
 Секреты в `GET /api/state` не отдаются, токен приёма в лог не пишется. Ключ Render API не запрашивается: Render уже подключён, пункт `need-render-api` больше не сеется.
+
+Пример пустых переменных ящика ответов (значения не коммитятся):
+
+```
+READER_ANSWERS_WRITE_TOKEN=
+READER_ANSWERS_READ_TOKEN=
+```
+
+Рутина пишет ответ токеном записи, реле читает и подтверждает забор токеном чтения. Текст ответа в лог и на страницы сайта не попадает. Подробнее: `docs/specs/reader-answers.md`.
 
 ## Личные токены агентов
 
@@ -427,7 +438,7 @@ curl -sS "$PUBLIC_URL/api/messages?agentId=dev&since=2026-11-17T14:00:00.000Z" \
 
 1. Залейте этот каталог в Git-репозиторий.
 2. В Render создайте Blueprint из файла `render.yaml`.
-3. При создании введите значения для `APP_PASSWORD`, `KREMLIN_WEBHOOK_URL`, `KREMLIN_WEBHOOK_KEY`, `WEBHOOK_SECRETS_KEY`, `PUBLIC_URL`, `DATABASE_URL` и `AGENT_STATUS_TOKEN`. Все они `sync: false`. `WEBHOOK_SECRETS_KEY` — 32 байта в base64, им шифруются адреса из блока «Доставка». `AGENT_TOKEN` сгенерируется сам — скопируйте его из настроек сервиса и отдайте ботам. `AGENT_STATUS_TOKEN` — отдельный секрет живого статуса, его тоже вводят вручную. В `DATABASE_URL` вставьте pooled-строку Neon (хост с `-pooler`, `sslmode=require`). Без неё сервис поднимется и будет работать в памяти. Старые `GROK_WEBHOOK_URL` и `GROK_WEBHOOK_KEY` в Blueprint больше не задаются.
+3. При создании введите значения для `APP_PASSWORD`, `KREMLIN_WEBHOOK_URL`, `KREMLIN_WEBHOOK_KEY`, `WEBHOOK_SECRETS_KEY`, `PUBLIC_URL`, `DATABASE_URL` и `AGENT_STATUS_TOKEN`. Все они `sync: false`. `WEBHOOK_SECRETS_KEY` — 32 байта в base64, им шифруются адреса из блока «Доставка». `AGENT_TOKEN` сгенерируется сам — скопируйте его из настроек сервиса и отдайте ботам. `AGENT_STATUS_TOKEN` — отдельный секрет живого статуса, его тоже вводят вручную. В `DATABASE_URL` вставьте pooled-строку Neon (хост с `-pooler`, `sslmode=require`). Без неё сервис поднимется и будет работать в памяти. Старые `GROK_WEBHOOK_URL` и `GROK_WEBHOOK_KEY` в Blueprint больше не задаются. `READER_ANSWERS_WRITE_TOKEN` и `READER_ANSWERS_READ_TOKEN` в Blueprint тоже нет: если нужен ящик ответов читалки, их задают на сервисе вручную и в репозиторий не кладут.
 4. В `PUBLIC_URL` укажите итоговый адрес вида `https://<имя>.onrender.com`.
 
 ## Важно про бесплатный план
@@ -470,6 +481,9 @@ curl -sS "$PUBLIC_URL/api/messages?agentId=dev&since=2026-11-17T14:00:00.000Z" \
 | `POST` | `/api/agents/:id/heartbeat` | заголовок `x-agent-token` | Пульс агента. Тело пустое или `{ "note" }`. Неизвестный агент — `404`, архивный — `409` |
 | `POST` | `/api/messages` | заголовок `x-agent-token` | Дописать реплики из чата Grok Bot в общую переписку |
 | `GET` | `/api/messages` | заголовок `x-agent-token` | Забрать новые реплики владельца из Кремля (`agentId`, `since`) |
+| `POST` | `/api/reader/answers` | `Authorization: Bearer` и `READER_ANSWERS_WRITE_TOKEN` | Положить ответ читалки: `request_id`, `command`, `answer`. Повторный `request_id` обновляет строку. Пустая переменная — `503`, чужой токен — `401`. Текст в лог и в `GET /api/state` не попадает |
+| `GET` | `/api/reader/answers` | `Authorization: Bearer` и `READER_ANSWERS_READ_TOKEN` | Незабранные ответы. `?since=` оставляет только более новые. Токен записи не подходит |
+| `POST` | `/api/reader/answers/ack` | тот же токен чтения | `{ "ids": ["..."] }` ставит `picked_up_at`. После этого `GET` эти id не возвращает |
 | `GET` | `/healthz` | открытый | Проверка живости для Render |
 
 ## Опыт и уровни

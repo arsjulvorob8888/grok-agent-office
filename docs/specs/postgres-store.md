@@ -19,6 +19,7 @@
 | `decisions` | Журнал ответов владельца: момент, id пункта, вопрос, ответ, автор вопроса, источник `сайт`. Миграция 7. Ответы `kind=test` и `kind=secret` сюда не пишутся. |
 | `outbox.locked_at` | Захват строки очереди на время отправки. Миграция 8. |
 | `agent_tokens` | Личный токен агента: `agent_id`, SHA-256 в `token_hash`, `created_at`, `revoked_at`. Сырого токена в строке нет. Миграция 9. |
+| `reader_answers` | Ящик ответов личной читалки: `request_id`, `command`, `answer`, `created_at`, `updated_at`, `picked_up_at`. В память и в `GET /api/state` не загружается. Старше 7 дней по `updated_at` удаляется. Миграция 13. |
 
 Посев пунктов — только в пустую таблицу `needs`. `need-render-api` и `need-academy` в непустую базу не возвращаются. `need-test-qa` и `need-test-question` вне production снова открываются при деплое и через 5 минут, даже если уже лежат в базе. При `NODE_ENV=production` или `RENDER=true` закрытый тестовый пункт остаётся закрытым, пока нет `TEST_NEEDS_AUTOREOPEN=1`.
 
