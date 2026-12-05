@@ -2839,12 +2839,13 @@ function webhookUrl() {
   return String(process.env.KREMLIN_WEBHOOK_URL || '').trim();
 }
 
-function logDeliveryAttempt(item, label, ms) {
+function logDeliveryAttempt(item, label, ms, bodySnippet) {
   const id = String(item && item.id || '').replace(/[\r\n]/g, '');
   const agent = String(item && item.agentId || '').replace(/[\r\n]/g, '');
   const result = String(label || '').replace(/[\r\n]/g, '');
   const attempt = item && item.attempts ? item.attempts : 0;
-  console.log(`webhook attempt id=${id} agent=${agent} attempt=${attempt} ${result} ms=${ms}`);
+  const body = bodySnippet ? ` body=${String(bodySnippet).replace(/[\r\n]/g, '')}` : '';
+  console.log(`webhook attempt id=${id} agent=${agent} attempt=${attempt} ${result} ms=${ms}${body}`);
 }
 
 function createOutboxItem(task, notice) {
@@ -2889,9 +2890,18 @@ function applyOutboxResult(item, result) {
     item.lastStatus = result.status;
     return;
   }
-  item.status = 'queued';
+  const code = Number.isInteger(result.status) && result.status > 0 ? result.status : null;
   item.lastError = result.error || 'network_error';
-  item.lastStatus = Number.isInteger(result.status) && result.status > 0 ? result.status : null;
+  item.lastStatus = code;
+  if (result.paused) {
+    item.status = 'paused';
+    return;
+  }
+  item.status = 'queued';
+  if (result.permanent) {
+    const max = retry.limits().maxAttempts;
+    if ((Number(item.attempts) || 0) < max) item.attempts = max;
+  }
 }
 
 function markDeliveredAgent(item, task) {
@@ -2918,6 +2928,7 @@ async function sendOutboxItem(item, options = {}) {
   if (!item || item.status === 'delivered' || item.status === 'sending' || silenceCancelledOutbox(item)) {
     return { sent: false, attempted: false, skipped: true };
   }
+  if (force && item.status === 'paused') item.status = 'queued';
   if (!retry.claimMemory(item, process.env, force)) {
     return { sent: false, attempted: false, skipped: true };
   }
@@ -2966,13 +2977,23 @@ async function sendOutboxItem(item, options = {}) {
       body: JSON.stringify(item.payload),
       signal: AbortSignal.timeout(10000),
     });
-    if (response && typeof response.arrayBuffer === 'function') await response.arrayBuffer().catch(() => {});
+    let rawBody = '';
+    if (response && typeof response.text === 'function') rawBody = await response.text().catch(() => '');
     const ms = Date.now() - started;
     if (!response || !response.ok) {
       const code = response && Number.isFinite(Number(response.status)) ? response.status : 0;
+      const snippet = retry.responseLogSnippet(rawBody, [dest && dest.key, dest && dest.url]);
+      const failure = retry.classifyDeliveryFailure(code, rawBody);
       console.error(`Вебхук Кремля не доставлен: HTTP ${code}`);
-      logDeliveryAttempt(item, `http=${code}`, ms);
-      return { sent: false, attempted: true, status: code, error: `HTTP ${code}` };
+      logDeliveryAttempt(item, `http=${code}`, ms, snippet);
+      return {
+        sent: false,
+        attempted: true,
+        status: code,
+        error: `HTTP ${code}`,
+        paused: failure.paused,
+        permanent: failure.permanent,
+      };
     }
     logDeliveryAttempt(item, `http=${response.status}`, ms);
     return { sent: true, attempted: true, status: response.status };
@@ -3001,6 +3022,9 @@ function recordOutboxResult(item, result) {
 
 async function drainOutbox(mode) {
   rememberCancelledOrders();
+  for (const item of state.outbox || []) {
+    if (retry.holdPermanentFailure(item)) store.noteOutbox(item);
+  }
   const now = Date.now();
   const pending = (state.outbox || [])
     .filter((item) => {

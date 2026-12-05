@@ -148,13 +148,28 @@
     return `Куда уйдёт приказ: ${parts.join('. ')}`;
   }
 
+  const PAUSE_LABEL = 'Агент на паузе — приказ не принят';
+
+  // Получатель не принял приказ: рутина на паузе или адрес не найден.
+  function agentOnPause(task) {
+    if (!task) return false;
+    if (task.outboxStatus === 'paused') return true;
+    if (/агент на паузе/i.test(String(task.deliveryLabel || ''))) return true;
+    const status = task.orderStatus || 'sent';
+    if (status !== 'sent') return false;
+    const code = Number(task.forwardStatus);
+    return code === 400 || code === 404;
+  }
+
   // Пустой код без маршрута — доставка не подключена. Маршрут есть, а кода ещё нет — ждёт отправки.
   // extra.route: agent | putin | env | none. Без extra поведение прежнее: пустой код = не подключена.
+  // 400, 404 и outbox paused — «Агент на паузе». 2xx этому правилу не подчиняется.
   function deliveryCaption(forwardStatus, extra) {
     const code = Number(forwardStatus);
     if (Number.isInteger(code) && code >= 200 && code < 300) {
       return extra && extra.outboxStatus === 'delivered' ? 'Доставлено' : 'Отправлена';
     }
+    if ((extra && extra.outboxStatus === 'paused') || code === 400 || code === 404) return PAUSE_LABEL;
     const routeKnown = !!(extra && Object.prototype.hasOwnProperty.call(extra, 'route'));
     const offline = !routeKnown || extra.route == null || extra.route === '' || extra.route === 'none';
     const empty = forwardStatus == null || forwardStatus === '';
@@ -677,7 +692,7 @@
     const live = [];
     const undelivered = [];
     for (const task of tasks || []) {
-      if (!task || isServicePing(task) || silentTask(task) || !isOpenOrder(task, at) || isFinalRecord(task, messages)) continue;
+      if (!task || isServicePing(task) || silentTask(task) || agentOnPause(task) || !isOpenOrder(task, at) || isFinalRecord(task, messages)) continue;
       const status = task.orderStatus || 'sent';
       if (status !== 'sent' && status !== 'accepted' && status !== 'in_progress') continue;
       if (isLiveProcess(task, agents, at, holdMs)) {
