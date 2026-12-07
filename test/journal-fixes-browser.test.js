@@ -122,7 +122,7 @@ if (!CHROME || !puppeteer) {
     assert.equal(delivered.status, 201);
     assert.equal(delivered.body.deliveryLabel, 'Доставлено');
     office.deliveredId = delivered.body.id;
-    for (const agent of ['advisor', 'qa']) {
+    for (const agent of ['advisor', 'health']) {
       const created = await api('/api/task', {
         method: 'POST',
         headers: { 'x-app-password': 'pw-journal-ui' },

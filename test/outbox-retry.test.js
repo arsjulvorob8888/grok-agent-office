@@ -306,7 +306,7 @@ test('общий вебхук Путина доставляет обычные �
       body: JSON.stringify({ url: hook.url, key: putinKey }),
     });
     assert.equal(saved.status, 200);
-    for (const agent of ['social', 'finance', 'qa', 'advisor']) {
+    for (const agent of ['social', 'finance', 'army', 'advisor']) {
       const created = await officeJson(office.base, '/api/task', {
         method: 'POST',
         headers: { 'x-app-password': 'pw-retry' },
@@ -316,7 +316,7 @@ test('общий вебхук Путина доставляет обычные �
       assert.equal(created.body.deliveryLabel, 'Доставлено');
     }
     const orders = hook.hits.filter((hit) => hit.body && hit.body.type === 'owner_task');
-    assert.deepEqual(orders.map((hit) => hit.body.agentId).sort(), ['advisor', 'finance', 'qa', 'social']);
+    assert.deepEqual(orders.map((hit) => hit.body.agentId).sort(), ['advisor', 'army', 'finance', 'social']);
     assert.equal(orders.every((hit) => hit.headers['x-webhook-key'] === putinKey), true);
     assert.equal(hook.hits.some((hit) => hit.body && hit.body.type === 'test'), false);
     assert.equal(office.text().includes(putinKey), false);
@@ -379,7 +379,7 @@ test('таймер повторяет после 500 и замолкает по�
     const created = await officeJson(limited.base, '/api/task', {
       method: 'POST',
       headers: { 'x-app-password': 'pw-retry' },
-      body: JSON.stringify({ agent: 'qa', text: 'Больше не повторять' }),
+      body: JSON.stringify({ agent: 'social', text: 'Больше не повторять' }),
     });
     assert.equal(created.status, 201);
     const started = Date.now();

@@ -208,23 +208,23 @@ test('имя «Программирование · Кремль» станови
   const noId = await postStatus({ agent: 'dev', status: 'working' });
   assert.equal(noId.status, 400);
 
-  const html = await postStatus({ agentId: 'qa', status: 'working', doing: '<b>жир</b>' });
+  const html = await postStatus({ agentId: 'social', status: 'working', doing: '<b>жир</b>' });
   assert.equal(html.status, 400);
   assert.match(html.body.error, /HTML/);
 
-  const long = await postStatus({ agentId: 'qa', status: 'working', doing: 'я'.repeat(81) });
+  const long = await postStatus({ agentId: 'social', status: 'working', doing: 'я'.repeat(81) });
   assert.equal(long.status, 400);
   assert.match(long.body.error, /80/);
 
-  const notString = await postStatus({ agentId: 'qa', status: 'working', doing: 12 });
+  const notString = await postStatus({ agentId: 'social', status: 'working', doing: 12 });
   assert.equal(notString.status, 400);
 
-  const badStatus = await postStatus({ agentId: 'qa', status: 'waiting' });
+  const badStatus = await postStatus({ agentId: 'social', status: 'waiting' });
   assert.equal(badStatus.status, 400);
 
-  const qa = agentOf((await json('/api/state')).body, 'qa');
-  assert.equal(qa.activity, 'resting');
-  assert.equal(qa.doing, null);
+  const social = agentOf((await json('/api/state')).body, 'social');
+  assert.equal(social.activity, 'resting');
+  assert.equal(social.doing, null);
 });
 
 test('переход пишется в ленту один раз, продление working молчит, idle снимает сразу', async () => {
@@ -265,55 +265,55 @@ test('TTL 15 минут: фейковые часы, продление working �
   let clock = t0;
   live.setNow(() => clock);
   try {
-    const started = await postStatus({ agentId: 'qa', status: 'working', doing: 'Считаю' });
+    const started = await postStatus({ agentId: 'army', status: 'working', doing: 'Считаю' });
     assert.equal(started.status, 200);
     assert.equal(started.body.until, new Date(t0 + hold).toISOString());
 
     clock = t0 + hold - 1;
-    let view = agentOf((await json('/api/state')).body, 'qa');
+    let view = agentOf((await json('/api/state')).body, 'army');
     assert.equal(view.activity, 'working');
     assert.equal(view.doing, 'Считаю');
 
     clock = t0 + hold;
-    view = agentOf((await json('/api/state')).body, 'qa');
+    view = agentOf((await json('/api/state')).body, 'army');
     assert.equal(view.activity, 'resting');
     assert.equal(view.doing, null);
-    assert.equal(liveMessages('qa').length, 1, 'истечение TTL ленту не пишет');
+    assert.equal(liveMessages('army').length, 1, 'истечение TTL ленту не пишет');
 
     clock = t0 + 60 * 60 * 1000;
-    const second = await postStatus({ agentId: 'qa', status: 'working', doing: 'Считаю снова' });
+    const second = await postStatus({ agentId: 'army', status: 'working', doing: 'Считаю снова' });
     assert.equal(second.status, 200);
     clock = t0 + 60 * 60 * 1000 + 9 * 60 * 1000;
-    const extended = await postStatus({ agentId: 'qa', status: 'working', doing: 'Ещё считаю' });
+    const extended = await postStatus({ agentId: 'army', status: 'working', doing: 'Ещё считаю' });
     assert.equal(extended.status, 200);
     assert.equal(extended.body.since, second.body.since);
-    assert.equal(liveMessages('qa').length, 2);
+    assert.equal(liveMessages('army').length, 2);
     clock = t0 + 60 * 60 * 1000 + 23 * 60 * 1000;
-    view = agentOf((await json('/api/state')).body, 'qa');
+    view = agentOf((await json('/api/state')).body, 'army');
     assert.equal(view.activity, 'working');
     assert.equal(view.doing, 'Ещё считаю');
     clock = t0 + 60 * 60 * 1000 + 24 * 60 * 1000;
-    view = agentOf((await json('/api/state')).body, 'qa');
+    view = agentOf((await json('/api/state')).body, 'army');
     assert.equal(view.activity, 'resting');
 
     clock = t0 + 3 * 60 * 60 * 1000;
-    await postStatus({ agentId: 'qa', status: 'working', doing: 'Держит линию' });
-    const beforeBeat = liveMessages('qa').length;
+    await postStatus({ agentId: 'army', status: 'working', doing: 'Держит линию' });
+    const beforeBeat = liveMessages('army').length;
     const beatAt = clock + 9 * 60 * 1000;
     clock = beatAt;
-    const beat = await json('/api/agents/qa/heartbeat', {
+    const beat = await json('/api/agents/army/heartbeat', {
       method: 'POST',
       headers: { 'x-agent-token': 'tok-live' },
       body: JSON.stringify({ note: 'на линии' }),
     });
     assert.equal(beat.status, 200);
     clock = beatAt + 60 * 1000;
-    view = agentOf((await json('/api/state')).body, 'qa');
+    view = agentOf((await json('/api/state')).body, 'army');
     assert.equal(view.doing, 'Держит линию', 'пульс продлевает живой working');
-    assert.equal(liveMessages('qa').length, beforeBeat, 'пульс не пишет строку в ленту');
+    assert.equal(liveMessages('army').length, beforeBeat, 'пульс не пишет строку в ленту');
     clock = beatAt + 15 * 60 * 1000;
     process.env.ACTIVITY_WINDOW_MIN = '5';
-    view = agentOf((await json('/api/state')).body, 'qa');
+    view = agentOf((await json('/api/state')).body, 'army');
     assert.equal(view.doing, null);
     assert.equal(view.activity, 'resting');
     delete process.env.ACTIVITY_WINDOW_MIN;
@@ -491,7 +491,7 @@ test('поток получает пустое событие после POST и
     assert.equal(opened, true, sse.text());
 
     const posted = await postStatus({
-      agentId: 'blog',
+      agentId: 'health',
       status: 'working',
       doing: 'СЕКРЕТ-ДЕЛАЮ-XYZ',
     });

@@ -307,7 +307,7 @@ test('API: delivered 2xx — «Доставлено», маршрут без а�
     const viaPutin = await call(office.base, '/api/task', {
       method: 'POST',
       headers: { 'x-app-password': 'pw-journal' },
-      body: JSON.stringify({ agent: 'qa', text: 'Через общий канал', fromAgentId: 'owner' }),
+      body: JSON.stringify({ agent: 'health', text: 'Через общий канал', fromAgentId: 'owner' }),
     });
     assert.equal(viaPutin.body.sentRoute, 'putin');
     assert.equal(viaPutin.text.includes(PUTIN_KEY), false);

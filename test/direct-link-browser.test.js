@@ -9,7 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const KEY = 'fixture-direct-ui-key-ZZZZ';
-const QA_KEY = 'fixture-direct-ui-qa-QQQQ';
+const SOCIAL_KEY = 'fixture-direct-ui-social-QQQQ';
 const artifacts = '/opt/cursor/artifacts';
 const feed = require('../public/js/feed.js');
 
@@ -269,20 +269,20 @@ test('«Служебное» показывает всех, прячет клю�
     assert.equal(countsAfter.active, countsBefore.active);
     assert.equal(countsAfter.ping, false);
 
-    await page.$eval('#serviceDelivery [data-agent="qa"] [data-direct-url]', (el, value) => { el.value = value; }, `${hookOrigin}/qa-hook`);
-    await page.$eval('#serviceDelivery [data-agent="qa"] [data-direct-key]', (el, value) => { el.value = value; }, QA_KEY);
-    await page.$eval('#serviceDelivery [data-agent="qa"] [data-direct-save]', (el) => el.click());
+    await page.$eval('#serviceDelivery [data-agent="social"] [data-direct-url]', (el, value) => { el.value = value; }, `${hookOrigin}/social-hook`);
+    await page.$eval('#serviceDelivery [data-agent="social"] [data-direct-key]', (el, value) => { el.value = value; }, SOCIAL_KEY);
+    await page.$eval('#serviceDelivery [data-agent="social"] [data-direct-save]', (el) => el.click());
     await page.waitForFunction(() => {
-      const note = document.querySelector('#serviceDelivery [data-agent="qa"] [data-direct-saved]');
+      const note = document.querySelector('#serviceDelivery [data-agent="social"] [data-direct-saved]');
       return note && note.textContent === 'ключ сохранён';
     }, { timeout: 8000 });
-    const qaKey = await page.$eval('#serviceDelivery [data-agent="qa"] [data-direct-key]', (el) => el.value);
-    assert.equal(qaKey, '');
+    const socialKey = await page.$eval('#serviceDelivery [data-agent="social"] [data-direct-key]', (el) => el.value);
+    assert.equal(socialKey, '');
     const afterSave = await visibleBlob(page);
-    assert.equal(afterSave.includes(QA_KEY), false);
+    assert.equal(afterSave.includes(SOCIAL_KEY), false);
     assert.equal(afterSave.includes(KEY), false);
-    const read = await (await fetch(`${base}/api/agents/qa/delivery`, { headers: { 'x-app-password': 'pw-link' } })).json();
-    assert.equal(JSON.stringify(read).includes(QA_KEY), false);
+    const read = await (await fetch(`${base}/api/agents/social/delivery`, { headers: { 'x-app-password': 'pw-link' } })).json();
+    assert.equal(JSON.stringify(read).includes(SOCIAL_KEY), false);
     assert.equal(read.keySet, true);
 
     const fit = await page.evaluate(() => {

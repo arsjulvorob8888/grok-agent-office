@@ -179,7 +179,7 @@ test('пустой URL кладёт задачу в очередь и пишет
   const created = await json('/api/task', {
     method: 'POST',
     headers: { 'x-app-password': 'pw-outbox' },
-    body: JSON.stringify({ agent: 'blog', text: 'Сообщение Советнику не теряется' }),
+    body: JSON.stringify({ agent: 'health', text: 'Сообщение Советнику не теряется' }),
   });
   assert.equal(created.status, 201);
   assert.equal(created.body.status, 'в очереди агента');
@@ -191,13 +191,13 @@ test('пустой URL кладёт задачу в очередь и пишет
   const item = state.body.outbox.find((entry) => entry.taskId === created.body.id);
   assert.ok(item);
   assert.equal(item.status, 'queued');
-  assert.equal(item.agentId, 'blog');
+  assert.equal(item.agentId, 'health');
   assert.equal(item.lastError, OFFLINE);
   assert.equal(item.payload.text, 'Сообщение Советнику не теряется');
   assert.equal(item.payload.id, item.id);
-  const blog = state.body.agents.find((agent) => agent.id === 'blog');
-  assert.notEqual(blog.status, 'working');
-  assert.notEqual(blog.activity, 'working');
+  const health = state.body.agents.find((agent) => agent.id === 'health');
+  assert.notEqual(health.status, 'working');
+  assert.notEqual(health.activity, 'working');
   process.env.KREMLIN_WEBHOOK_URL = hookUrl;
 });
 
@@ -248,7 +248,7 @@ test('ошибка вебхука оставляет queued, а лог не со
     const broken = await json('/api/task', {
       method: 'POST',
       headers: { 'x-app-password': 'pw-outbox' },
-      body: JSON.stringify({ agent: 'temshik', text: 'сеть молчит' }),
+      body: JSON.stringify({ agent: 'army', text: 'сеть молчит' }),
     });
     assert.equal(broken.status, 201);
     assert.match(broken.body.deliveryLabel, /^Ошибка доставки, повтор в \d{2}:\d{2} МСК$/);

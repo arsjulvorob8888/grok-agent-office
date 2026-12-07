@@ -68,8 +68,10 @@ if (!CHROME || !puppeteer) {
           lastClipped: last.right > box.right + 1,
         };
       });
-      assert.equal(before.count, 12, `в полосе главные здания и советник, без замов, сейчас ${before.count}`);
+      assert.equal(before.count, 10, `в полосе главные здания и советник, без замов, сейчас ${before.count}`);
       assert.equal(before.ids.includes('temshik'), false);
+      assert.equal(before.ids.includes('qa'), false);
+      assert.equal(before.ids.includes('blog'), false);
       assert.equal(before.ids.includes('advisor'), true);
       assert.equal(before.ids.includes('invest') || before.ids.includes('analyst'), false);
       assert.ok(before.max > 40, 'полоса не переполнена, листать нечего');
@@ -166,7 +168,7 @@ if (!CHROME || !puppeteer) {
     assert.equal(title, 'Пропуск в штаб');
   }
 
-  test('на 390px тап «Дать задачу» у тестировщика открывает пропуск', async () => {
+  test('на 390px тап «Дать задачу» у соцсетей открывает пропуск', async () => {
     const page = await browser.newPage();
     try {
       await page.emulate(MOBILE);
@@ -174,10 +176,10 @@ if (!CHROME || !puppeteer) {
         localStorage.removeItem('appPassword');
         localStorage.setItem('needsSnoozeUntil', String(Date.now() + 60 * 60 * 1000));
       });
-      await page.goto(base + '/?theme=day&agent=qa', { waitUntil: 'load', timeout: 30000 });
+      await page.goto(base + '/?theme=day&agent=social', { waitUntil: 'load', timeout: 30000 });
       await page.waitForSelector('#panel.open h2');
       const heading = await page.$eval('#panel .p-title h2', (el) => el.textContent);
-      assert.match(heading, /8\.\s*Тестировщик/);
+      assert.match(heading, /11\.\s*Соцсети/);
       await tapTask(page);
     } finally {
       await page.close();

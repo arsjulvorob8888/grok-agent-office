@@ -159,7 +159,7 @@ test('пауза не попадает в «Процессы сейчас», о�
   const now = Date.parse('2026-11-18T12:00:00.000Z');
   const old = new Date(now - 2 * 60 * 60 * 1000).toISOString();
   const tasks = [
-    { id: 't-pause', orderStatus: 'sent', forwardStatus: 400, createdAt: old, text: 'PAUSE400', agentId: 'blog' },
+    { id: 't-pause', orderStatus: 'sent', forwardStatus: 400, createdAt: old, text: 'PAUSE400', agentId: 'health' },
     { id: 't-404', orderStatus: 'sent', forwardStatus: 404, outboxStatus: 'paused', deliveryLabel: PAUSE, createdAt: old, text: 'PAUSE404', agentId: 'finance' },
     { id: 't-fail', orderStatus: 'sent', forwardStatus: 500, deliveryLabel: 'Ошибка доставки 500', createdAt: old, text: 'FAIL500', agentId: 'social' },
     { id: 't-ok', orderStatus: 'sent', forwardStatus: 200, outboxStatus: 'delivered', createdAt: old, text: 'OK200', agentId: 'advisor' },
@@ -179,7 +179,7 @@ test('ответ 400 ставит паузу, 500 и сеть остаются �
   console.log = (...args) => { logs.push(args.map(String).join(' ')); origLog(...args); };
   console.error = (...args) => { logs.push(args.map(String).join(' ')); origErr(...args); };
   try {
-    const paused = await postTask('blog', 'PAUSE400 приказ');
+    const paused = await postTask('health', 'PAUSE400 приказ');
     assert.equal(paused.status, 201);
     assert.equal(paused.body.deliveryLabel, PAUSE);
     assert.match(paused.body.deliveryLabel, /агент на паузе/i);
@@ -231,7 +231,7 @@ test('ответ 400 ставит паузу, 500 и сеть остаются �
     assert.equal(disabled.body.outboxStatus, 'paused');
     assert.equal(disabled.body.forwardStatus, 422);
 
-    const forbidden = await postTask('qa', 'FORBIDDEN приказ');
+    const forbidden = await postTask('social', 'FORBIDDEN приказ');
     assert.match(forbidden.body.deliveryLabel, /Ошибка доставки/);
     assert.equal(/агент на паузе/i.test(forbidden.body.deliveryLabel), false);
     assert.equal(/повтор в/.test(forbidden.body.deliveryLabel), false);
@@ -256,7 +256,7 @@ test('ответ 400 ставит паузу, 500 и сеть остаются �
     const deadPort = dead.address().port;
     await new Promise((resolve) => dead.close(resolve));
     process.env.KREMLIN_WEBHOOK_URL = `http://127.0.0.1:${deadPort}/down`;
-    const broken = await postTask('temshik', 'NET приказ');
+    const broken = await postTask('army', 'NET приказ');
     process.env.KREMLIN_WEBHOOK_URL = hookUrl;
     assert.match(broken.body.deliveryLabel, /Ошибка доставки/);
     assert.equal(/агент на паузе/i.test(broken.body.deliveryLabel), false);
@@ -310,7 +310,7 @@ test('ответ 400 ставит паузу, 500 и сеть остаются �
     try {
       const page = await browser.newPage();
       await page.setViewport({ width: 1280, height: 800 });
-      await page.goto(`${base}/?agent=blog`, { waitUntil: 'domcontentloaded' });
+      await page.goto(`${base}/?agent=health`, { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(() => {
         const quest = [...document.querySelectorAll('#jList .quest')].find((node) => node.textContent.includes('PAUSE400'));
         return quest && quest.querySelector('.badge');

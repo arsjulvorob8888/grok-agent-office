@@ -194,7 +194,7 @@ test('слишком частые ответы получают 429', async () =
     const task = await json(office.base, '/api/task', {
       method: 'POST',
       headers: { 'x-app-password': 'pw-reply' },
-      body: JSON.stringify({ agent: 'blog', text: 'Серия' }),
+      body: JSON.stringify({ agent: 'health', text: 'Серия' }),
     });
     assert.equal(task.status, 201);
     let blocked = null;
@@ -202,7 +202,7 @@ test('слишком частые ответы получают 429', async () =
       const res = await json(office.base, '/api/messages', {
         method: 'POST',
         headers: { 'x-agent-token': 'tok-reply' },
-        body: JSON.stringify({ agentId: 'blog', role: 'agent', taskId: task.body.id, text: `реплика ${i}` }),
+        body: JSON.stringify({ agentId: 'health', role: 'agent', taskId: task.body.id, text: `реплика ${i}` }),
       });
       if (res.status === 429) {
         blocked = res;

@@ -108,8 +108,8 @@ before(async () => {
   const directOpen = await sendTask('poker', DIRECT_OPEN);
   const directDone = await sendTask('poker', DIRECT_DONE);
   await reply('poker', directDone.id, 'Прямое дошло и закрыто');
-  const putinDone = await sendTask('qa', PUTIN_DONE);
-  await reply('qa', putinDone.id, 'Приказ Путина закрыт');
+  const putinDone = await sendTask('social', PUTIN_DONE);
+  await reply('social', putinDone.id, 'Приказ Путина закрыт');
   ids.directOpen = directOpen.id;
   ids.directDone = directDone.id;
   ids.putinDone = putinDone.id;

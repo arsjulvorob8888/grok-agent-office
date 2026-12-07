@@ -46,7 +46,7 @@ before(async () => {
   const created = await fetch(`${base}/api/task`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-app-password': 'pw-plaque' },
-    body: JSON.stringify({ agent: 'qa', text: TITLE, fromAgentId: 'owner' }),
+    body: JSON.stringify({ agent: 'social', text: TITLE, fromAgentId: 'owner' }),
   });
   const task = await created.json();
   assert.equal(created.status, 201, JSON.stringify(task));
@@ -56,7 +56,7 @@ before(async () => {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-agent-token': 'tok-plaque' },
     body: JSON.stringify({
-      agentId: 'qa',
+      agentId: 'social',
       role: 'agent',
       taskId: ownerTaskId,
       text: `Закрыл задачу ${ownerTaskId} и пункт need-finance`,
@@ -67,7 +67,7 @@ before(async () => {
   const putin = await fetch(`${base}/api/task`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-app-password': 'pw-plaque' },
-    body: JSON.stringify({ agent: 'qa', text: PUTIN_ORDER, fromAgentId: 'grok' }),
+    body: JSON.stringify({ agent: 'social', text: PUTIN_ORDER, fromAgentId: 'grok' }),
   });
   const putinBody = await putin.json();
   assert.equal(putin.status, 201, JSON.stringify(putinBody));
@@ -84,7 +84,7 @@ after(async () => {
   if (server) await new Promise((resolve) => server.close(resolve));
 });
 
-async function openQa(viewport) {
+async function openSocial(viewport) {
   const page = await browser.newPage();
   await page.setViewport({
     width: viewport.width,
@@ -102,8 +102,8 @@ async function openQa(viewport) {
   await page.evaluateOnNewDocument(() => {
     localStorage.setItem('needsSnoozeUntil', String(Date.now() + 60 * 60 * 1000));
   });
-  await page.goto(`${base}/?theme=day&agent=qa`, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('#panel.open[data-agent="qa"] .chat-log', { timeout: 8000 });
+  await page.goto(`${base}/?theme=day&agent=social`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#panel.open[data-agent="social"] .chat-log', { timeout: 8000 });
   await page.waitForFunction((title) => {
     const chat = document.querySelector('#panel.open .chat-log');
     return chat && chat.innerText.includes(title);
@@ -129,7 +129,7 @@ function readChat(page, selector, rowSelector) {
 
 test('плашка владельца без Путина, приказ Путина с «Путин →», номер задачи скрыт', { timeout: 90000 }, async () => {
   for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
-    const page = await openQa(viewport);
+    const page = await openSocial(viewport);
     try {
       const chat = await readChat(page, '#panel.open .chat-log', '.msg-row');
       const ownerAt = chat.rows.findIndex((row) => !row.system && row.text.includes(TITLE));
@@ -143,7 +143,7 @@ test('плашка владельца без Путина, приказ Пути
       assert.equal(reply.text.includes(ownerTaskId), false, reply.text);
       const orderPlaques = chat.plaques.filter((line) => line.startsWith('Приказ:'));
       assert.equal(orderPlaques.length, 1, `${viewport.width} ${orderPlaques.join(' | ')}`);
-      assert.match(orderPlaques[0], /Путин\s*→\s*Тестировщик/);
+      assert.match(orderPlaques[0], /Путин\s*→\s*Соцсети/);
       assert.equal(/\bПутин\b/.test(reply.text), false, reply.text);
       await page.waitForSelector('#panel.open .dash-expand', { timeout: 8000 });
       await page.evaluate(() => {

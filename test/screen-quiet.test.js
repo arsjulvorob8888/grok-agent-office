@@ -32,7 +32,7 @@ function chromePath() {
 
 const NUMBER_ORDER = [
   'grok', 'army', 'poker', 'devops', 'dev', 'finance',
-  'qa', 'blog', 'advisor', 'social', 'routines', 'health',
+  'advisor', 'social', 'routines', 'health',
 ];
 
 let server;
@@ -285,6 +285,9 @@ test('в нижней панели сначала работающие, зате
       const ids = order.map((chip) => chip.id);
       assert.equal(ids.includes('trading'), false);
       assert.equal(ids.includes('biz'), false);
+      assert.equal(ids.includes('qa'), false);
+      assert.equal(ids.includes('blog'), false);
+      assert.equal(ids.includes('temshik'), false);
       assert.equal(ids.includes('advisor'), true);
       let prev = 0;
       for (const chip of order) {
@@ -313,7 +316,7 @@ test('на 390 открытый журнал не перекрыт миника�
   const first = await api('/api/task', {
     method: 'POST',
     headers: { 'x-app-password': 'pw-quiet' },
-    body: JSON.stringify({ agent: 'qa', text: 'СТАРАЯ-ДОСТАВКА-1', fromAgentId: 'owner' }),
+    body: JSON.stringify({ agent: 'social', text: 'СТАРАЯ-ДОСТАВКА-1', fromAgentId: 'owner' }),
   });
   const second = await api('/api/task', {
     method: 'POST',
@@ -323,7 +326,7 @@ test('на 390 открытый журнал не перекрыт миника�
   const cancelled = await api('/api/task', {
     method: 'POST',
     headers: { 'x-app-password': 'pw-quiet' },
-    body: JSON.stringify({ agent: 'blog', text: 'ОТМЕНА-ЭКРАН', fromAgentId: 'owner' }),
+    body: JSON.stringify({ agent: 'health', text: 'ОТМЕНА-ЭКРАН', fromAgentId: 'owner' }),
   });
   assert.equal(first.status, 201);
   assert.equal(second.status, 201);
@@ -623,7 +626,7 @@ test('алиасы Трейдинга попадают в 7.1, отдельны�
   }
 });
 
-test('Темщик — 7.3 в Финансах, на общей карте здания нет, записи целы', { timeout: 40000 }, async () => {
+test('Темщик в архиве: записи целы, номера нет, на карте и в комнате Финансов его нет', { timeout: 40000 }, async () => {
   const note = await api('/api/messages', {
     method: 'POST',
     headers: { 'x-agent-token': 'tok-quiet' },
@@ -649,32 +652,37 @@ test('Темщик — 7.3 в Финансах, на общей карте зд�
   const stateAfter = await api('/api/state');
   const agent = stateAfter.body.agents.find((item) => item.id === 'temshik');
   assert.equal(agent.parentId, 'finance');
-  assert.equal(agent.number, '7.3');
+  assert.equal(agent.number, '');
   assert.equal(agent.name, 'Темщик');
-  assert.equal(agent.archived, false);
+  assert.equal(agent.archived, true);
   assert.equal(agent.grokAgentId, '6a1deccc-2411-4fd1-8da7-e7ba9fce6df2');
   assert.equal(agent.activity, 'working');
   assert.equal(agent.doing, 'Старый id');
   assert.ok(agent.responsibilities && agent.responsibilities.length >= 1);
   assert.ok(stateAfter.body.messages.some((item) => item.id === 'temshik-kept' && item.text === 'Старая тема Темщика на месте'));
+  const denied = await api('/api/task', {
+    method: 'POST',
+    headers: { 'x-app-password': 'pw-quiet' },
+    body: JSON.stringify({ agent: 'temshik', text: 'Новая задача Темщику' }),
+  });
+  assert.equal(denied.status, 409);
   const page = await openPage({ width: 1280, height: 800 });
   try {
     await page.waitForSelector('#roster .chip[data-id="finance"]', { timeout: 8000 });
     await page.evaluate(() => document.querySelector('#overlay .tag[data-id="finance"]').click());
-    await page.waitForFunction(() => {
-      const seat = document.querySelector('#room.open .room-seat[data-id="temshik"]');
-      return seat && /7\.3\s*Темщик/.test(seat.textContent) && /Работает/.test(seat.textContent);
-    }, { timeout: 4000 });
+    await page.waitForSelector('#room.open .room-seat[data-id="invest"]', { timeout: 4000 });
     const placed = await page.evaluate(() => ({
       map: !!document.querySelector('#agents .agent[data-id="temshik"]'),
       tag: !!document.querySelector('#overlay .tag[data-id="temshik"]'),
       chip: !!document.querySelector('#roster .chip[data-id="temshik"]'),
+      seat: !!document.querySelector('#room.open .room-seat[data-id="temshik"]'),
       den: Number(document.querySelector('#stActive').textContent.trim().split('/')[1]),
       chips: document.querySelectorAll('#roster .chip').length,
     }));
     assert.equal(placed.map, false);
     assert.equal(placed.tag, false);
     assert.equal(placed.chip, false);
+    assert.equal(placed.seat, false);
     assert.equal(placed.den, placed.chips);
   } finally {
     await page.close();
@@ -723,9 +731,9 @@ test('счётчик шапки один на 1280 и 390 и без замов',
   assert.equal(seen[1].title, seen[0].title);
 });
 
-test('в переписке qa и advisor нет теста и отметок, живой разговор виден', { timeout: 40000 }, async () => {
+test('в переписке советника и соцсетей нет теста и отметок, живой разговор виден', { timeout: 40000 }, async () => {
   const stamp = '2026-11-17T14:00:00.000Z';
-  for (const agentId of ['qa', 'advisor']) {
+  for (const agentId of ['advisor', 'social']) {
     state.tasks.push({
       id: `t-noise-${agentId}`,
       agent: agentId,
@@ -768,7 +776,7 @@ test('в переписке qa и advisor нет теста и отметок, �
       },
     );
   }
-  for (const agentId of ['qa', 'advisor']) {
+  for (const agentId of ['advisor', 'social']) {
     const page = await openPage({ width: 1280, height: 800 }, { path: `/?agent=${agentId}` });
     try {
       await page.waitForSelector(`#panel.open[data-agent="${agentId}"] .chat-log`, { timeout: 8000 });
