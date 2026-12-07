@@ -115,14 +115,14 @@ test('голое Grok в любом регистре, кроме точного 
   }
 });
 
-test('POST по 16 именам: неархивный меняет activity, архивный — понятный 409', async () => {
+test('POST по именам: живой и архивный зам принимают статус, архив без начальника — 409', async () => {
   for (const [name, id] of PROFILE_NAMES) {
     const doing = `метка ${id}`;
     const posted = await postStatus({ agentId: name, status: 'working', doing });
     const view = agentOf((await json('/api/state')).body, id);
-    if (id === 'lang') {
+    if (id === 'lang' || id === 'blog' || id === 'qa') {
       assert.equal(posted.status, 409, name);
-      assert.equal(posted.body.agentId, 'lang');
+      assert.equal(posted.body.agentId, id);
       assert.equal(posted.body.error, ARCHIVE_ERROR);
       assert.equal(posted.body.ok, undefined);
       assert.notEqual(view.doing, doing);
@@ -134,7 +134,7 @@ test('POST по 16 именам: неархивный меняет activity, а�
     assert.equal(posted.body.id, id, name);
     assert.equal(view.activity, 'working', name);
     assert.equal(view.doing, doing, name);
-    if (id === 'biz') {
+    if (id === 'biz' || id === 'temshik') {
       assert.equal(view.archived, true, name);
       assert.equal(view.parentId, 'finance', name);
     } else {

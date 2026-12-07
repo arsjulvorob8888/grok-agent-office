@@ -84,6 +84,7 @@ test('state содержит новый ростер без секретов', a
   assert.equal(grok.archived, false);
   assert.ok(grok.links.includes('advisor'));
   assert.ok(!grok.links.includes('trading') && !grok.links.includes('biz') && !grok.links.includes('lang'));
+  assert.ok(!grok.links.includes('temshik') && !grok.links.includes('blog') && !grok.links.includes('qa'));
   const army = body.agents.find((a) => a.id === 'army');
   assert.ok(army.responsibilities.length >= 4);
   assert.equal(army.completed, 0);
@@ -92,12 +93,9 @@ test('state содержит новый ростер без секретов', a
     poker: '3',
     devops: '4',
     dev: '5',
-    temshik: '7.3',
     finance: '7',
     invest: '7.1',
     analyst: '7.2',
-    qa: '8',
-    blog: '9',
     advisor: '10',
     social: '11',
     routines: '12',
@@ -180,7 +178,7 @@ test('state содержит новый ростер без секретов', a
   assert.equal(health.kind, 'health');
   assert.equal(health.district, 'Лужники');
   assert.deepEqual([health.x, health.y], [556, 620]);
-  for (const id of ['trading', 'biz', 'lang']) {
+  for (const id of ['trading', 'biz', 'lang', 'temshik', 'blog', 'qa']) {
     const archived = body.agents.find((a) => a.id === id);
     assert.equal(archived.archived, true, id);
     assert.equal(archived.number, '', id);
@@ -332,7 +330,7 @@ test('помощник Финансов принимает задачу и со�
   });
   assert.equal(child.status, 200);
   assert.equal(child.body.agent.parentId, 'finance');
-  assert.equal(child.body.agent.number, '7.4');
+  assert.equal(child.body.agent.number, '7.3');
   const st = await json('/api/state');
   const created = st.body.agents.find((a) => a.id === 'credit');
   assert.equal(created.tier, 'sub');
@@ -479,22 +477,22 @@ test('общая переписка: push, дедуп и курсор новых
   const task = await json('/api/task', {
     method: 'POST',
     headers: { 'x-app-password': 'pw-test' },
-    body: JSON.stringify({ agent: 'blog', text: 'Напиши пост про Render' }),
+    body: JSON.stringify({ agent: 'health', text: 'Напиши пост про Render' }),
   });
   assert.equal(task.status, 201);
 
-  const pulled = await json('/api/messages?agentId=blog', { headers: h });
+  const pulled = await json('/api/messages?agentId=health', { headers: h });
   assert.equal(pulled.status, 200);
   assert.equal(pulled.body.messages.length, 1);
   assert.equal(pulled.body.messages[0].id, task.body.messageId);
   assert.equal(pulled.body.messages[0].text, 'Напиши пост про Render');
   assert.equal(pulled.body.messages[0].source, 'app');
 
-  const after = await json(`/api/messages?agentId=blog&since=${encodeURIComponent(task.body.messageId)}`, { headers: h });
+  const after = await json(`/api/messages?agentId=health&since=${encodeURIComponent(task.body.messageId)}`, { headers: h });
   assert.equal(after.body.messages.length, 0);
   assert.equal(after.body.cursor, task.body.messageId);
 
-  const sinceTime = await json('/api/messages?agentId=blog&since=2000-01-01T00:00:00.000Z', { headers: h });
+  const sinceTime = await json('/api/messages?agentId=health&since=2000-01-01T00:00:00.000Z', { headers: h });
   assert.equal(sinceTime.body.messages.length, 1);
 
   const batch = await json('/api/messages', {
@@ -516,7 +514,7 @@ test('общая переписка: push, дедуп и курсор новых
   assert.deepEqual(ids.filter((id) => id === 'relay-blog-1'), ['relay-blog-1']);
   assert.ok(ids.includes('relay-blog-2'));
   assert.ok(ids.includes('relay-blog-owner'));
-  assert.ok(ids.includes(task.body.messageId));
+  assert.ok(st.body.messages.some((m) => m.agentId === 'health' && m.id === task.body.messageId));
 });
 
 test('результат статуса попадает в переписку один раз', async () => {
@@ -573,25 +571,25 @@ test('приказ: отправитель, цепочка и жизненный
   const child = await json('/api/task', {
     method: 'POST', headers: pw,
     body: JSON.stringify({
-      agent: 'qa',
+      agent: 'social',
       text: 'Проверь правку',
       fromAgentId: 'dev',
       parentOrderId: dev.body.id,
     }),
   });
   assert.equal(child.status, 201);
-  assert.equal(child.body.agentId, 'qa');
+  assert.equal(child.body.agentId, 'social');
   assert.equal(child.body.fromAgentId, 'dev');
   assert.equal(child.body.parentOrderId, dev.body.id);
 
   const missingParent = await json('/api/task', {
     method: 'POST', headers: pw,
-    body: JSON.stringify({ agent: 'qa', text: 'x', parentOrderId: 't-nope' }),
+    body: JSON.stringify({ agent: 'social', text: 'x', parentOrderId: 't-nope' }),
   });
   assert.equal(missingParent.status, 400);
   const badFrom = await json('/api/task', {
     method: 'POST', headers: pw,
-    body: JSON.stringify({ agent: 'qa', text: 'x', fromAgentId: 'nobody' }),
+    body: JSON.stringify({ agent: 'social', text: 'x', fromAgentId: 'nobody' }),
   });
   assert.equal(badFrom.status, 400);
 
@@ -698,7 +696,7 @@ test('приказ: отправитель, цепочка и жизненный
   const childState = st.body.tasks.find((t) => t.id === child.body.id);
   assert.equal(childState.parentOrderId, dev.body.id);
   assert.equal(childState.fromAgentId, 'dev');
-  assert.equal(childState.agentId, 'qa');
+  assert.equal(childState.agentId, 'social');
 });
 
 test('пункты «нужно от вас»: посев, токен, создание и закрытие', async () => {
@@ -1370,7 +1368,7 @@ test('details и ответы только с паролем штаба, отв�
       body: JSON.stringify({
         what: 'Подтвердить черновик вопроса',
         where: 'Чат Темщика',
-        fromAgentId: 'temshik',
+        fromAgentId: 'analyst',
         urgency: 'low',
         details: `${secret} <script>`,
         answerable: true,
@@ -1459,12 +1457,12 @@ test('details и ответы только с паролем штаба, отв�
     assert.equal(shown.details, undefined);
     assert.equal(JSON.stringify(shown).includes(answer), false);
     assert.equal(JSON.stringify(shown).includes(secret), false);
-    const task = after.body.tasks.find((t) => t.agent === 'temshik' && t.text.includes(answer));
+    const task = after.body.tasks.find((t) => t.agent === 'analyst' && t.text.includes(answer));
     assert.ok(task);
     assert.equal(task.text, `Ответ Арсения на «Подтвердить черновик вопроса»: ${answer}`);
     assert.equal(task.fromAgentId, 'owner');
     const message = after.body.messages.find((m) => m.taskId === task.id);
-    assert.equal(message.agentId, 'temshik');
+    assert.equal(message.agentId, 'analyst');
     assert.equal(message.role, 'owner');
     assert.equal(message.source, 'app');
     assert.equal(message.text, task.text);
@@ -1604,7 +1602,7 @@ test('answerMode, частичный ответ и тестовый вопрос
 
   const approval = await json('/api/needs', {
     method: 'POST', headers: h,
-    body: JSON.stringify({ what: 'Одобрить черновик', where: 'Сайт', fromAgentId: 'blog', urgency: 'low', kind: 'approval' }),
+    body: JSON.stringify({ what: 'Одобрить черновик', where: 'Сайт', fromAgentId: 'social', urgency: 'low', kind: 'approval' }),
   });
   assert.equal(approval.body.answerMode, 'yesno');
   assert.equal(approval.body.yesNo, true);
@@ -1674,7 +1672,7 @@ test('answerMode, частичный ответ и тестовый вопрос
   const limit = await json('/api/needs', {
     method: 'POST', headers: h,
     body: JSON.stringify({
-      what: 'Длинная история', where: 'Чат', fromAgentId: 'temshik', urgency: 'low', kind: 'money', answerable: true,
+      what: 'Длинная история', where: 'Чат', fromAgentId: 'analyst', urgency: 'low', kind: 'money', answerable: true,
     }),
   });
   for (let i = 0; i < office.ANSWERS_MAX + 1; i += 1) {
@@ -1725,7 +1723,7 @@ test('ответ владельца дописывается в журнал, т
     body: JSON.stringify({
       what: 'Одобрить поставку | срочно',
       where: 'Сайт',
-      fromAgentId: 'blog',
+      fromAgentId: 'social',
       urgency: 'low',
       kind: 'approval',
     }),
@@ -1793,7 +1791,7 @@ test('ответ владельца дописывается в журнал, т
     body: JSON.stringify({
       what: 'ТЕСТ: не в журнал',
       where: 'QA',
-      fromAgentId: 'qa',
+      fromAgentId: 'army',
       urgency: 'low',
       kind: 'test',
       answerable: true,
@@ -1822,7 +1820,7 @@ test('ответ владельца дописывается в журнал, т
   const yesRow = owner.body.decisions.find((row) => row.needId === yes.body.id);
   assert.equal(yesRow.answer, 'Да');
   assert.equal(yesRow.what, 'Одобрить поставку | срочно');
-  assert.equal(yesRow.fromAgentId, 'blog');
+  assert.equal(yesRow.fromAgentId, 'social');
   assert.equal(owner.body.decisions.some((row) => row.needId === secretNeed.body.id), false);
   assert.equal(owner.body.decisions.some((row) => row.needId === testNeed.body.id), false);
   assert.equal(owner.body.decisions.some((row) => row.needId === 'need-test-qa' || row.needId === 'need-test-question'), false);

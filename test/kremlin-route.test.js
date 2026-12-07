@@ -107,7 +107,7 @@ test('ответы, закрытия, панель и приказы не зов
   const yesNo = await json('/api/needs', {
     method: 'POST', headers: tok,
     body: JSON.stringify({
-      what: 'Одобрить маршрут', where: 'Сайт', fromAgentId: 'blog', urgency: 'low', kind: 'approval',
+      what: 'Одобрить маршрут', where: 'Сайт', fromAgentId: 'health', urgency: 'low', kind: 'approval',
     }),
   });
   assert.equal(yesNo.status, 201);
@@ -120,7 +120,7 @@ test('ответы, закрытия, панель и приказы не зов
   assert.equal(yes.body.answers[0].text, 'Да');
   const yesHit = hitFor(yesNo.body.id, 'answer');
   assert.ok(yesHit);
-  assert.equal(yesHit.body.agentId, 'blog');
+  assert.equal(yesHit.body.agentId, 'health');
   assert.equal(yesHit.body.text, 'Ответ Арсения на «Одобрить маршрут»: Да');
   assert.equal(yesHit.body.taskId, undefined);
   assert.equal(yesHit.body.appUrl, 'https://example.test');
@@ -131,7 +131,7 @@ test('ответы, закрытия, панель и приказы не зов
   assert.equal(JSON.stringify(yesHit.body).includes('plain-secret'), false);
   const yesTask = (await json('/api/state')).body.tasks.find((task) => task.text.includes('Одобрить маршрут'));
   assert.ok(yesTask);
-  assert.equal(yesTask.agent, 'blog');
+  assert.equal(yesTask.agent, 'health');
   assert.equal(yesTask.delivery, 'queue');
   assert.equal(yesTask.status, 'отправлена Путину');
   assert.equal(yesTask.fromAgentId, 'owner');
@@ -179,7 +179,7 @@ test('ответы, закрытия, панель и приказы не зов
 
   const toPatch = await json('/api/needs', {
     method: 'POST', headers: tok,
-    body: JSON.stringify({ what: 'Закрыть патчем', where: 'Панель', fromAgentId: 'qa', urgency: 'low', kind: 'delete' }),
+    body: JSON.stringify({ what: 'Закрыть патчем', where: 'Панель', fromAgentId: 'social', urgency: 'low', kind: 'delete' }),
   });
   const quietPatch = kremlinHits.length;
   const edited = await json(`/api/needs/${toPatch.body.id}`, {
@@ -188,13 +188,13 @@ test('ответы, закрытия, панель и приказы не зов
   assert.equal(edited.status, 200);
   assert.equal(kremlinHits.length, quietPatch);
   const patched = await json(`/api/needs/${toPatch.body.id}`, {
-    method: 'PATCH', headers: tok, body: JSON.stringify({ closed: true, agentId: 'qa' }),
+    method: 'PATCH', headers: tok, body: JSON.stringify({ closed: true, agentId: 'social' }),
   });
   assert.equal(patched.status, 200);
-  assert.equal(patched.body.closedBy, 'qa');
+  assert.equal(patched.body.closedBy, 'social');
   const patchHit = hitFor(toPatch.body.id, 'close');
   assert.equal(patchHit.body.text, 'Пункт «Закрыть патчем сегодня» закрыт');
-  assert.equal(patchHit.body.agentId, 'qa');
+  assert.equal(patchHit.body.agentId, 'social');
 
   const beforeOrder = kremlinHits.length;
   const panel = await json('/api/task', {
@@ -331,7 +331,7 @@ test('живой вебхук принимает оба вида ключа и �
   process.env.KREMLIN_WEBHOOK_KEY = 'Bearer already-set';
   const bearer = await json('/api/task', {
     method: 'POST', headers: pw,
-    body: JSON.stringify({ agent: 'qa', text: 'Ключ со схемой Bearer' }),
+    body: JSON.stringify({ agent: 'social', text: 'Ключ со схемой Bearer' }),
   });
   assert.equal(bearer.status, 201);
   const bearerHit = kremlinHits.find((hit) => hit.body && hit.body.taskId === bearer.body.id);
@@ -341,7 +341,7 @@ test('живой вебхук принимает оба вида ключа и �
   process.env.KREMLIN_WEBHOOK_KEY = 'Authorization: Basic zzz';
   const basic = await json('/api/task', {
     method: 'POST', headers: pw,
-    body: JSON.stringify({ agent: 'qa', text: 'Ключ Authorization Basic' }),
+    body: JSON.stringify({ agent: 'social', text: 'Ключ Authorization Basic' }),
   });
   const basicHit = kremlinHits.find((hit) => hit.body && hit.body.taskId === basic.body.id);
   assert.equal(basicHit.headers.authorization, 'Basic zzz');
@@ -351,7 +351,7 @@ test('живой вебхук принимает оба вида ключа и �
   process.env.KREMLIN_WEBHOOK_KEY = 'plain-secret';
   const extra = await json('/api/task', {
     method: 'POST', headers: pw,
-    body: JSON.stringify({ agent: 'qa', text: 'Дополнительный заголовок' }),
+    body: JSON.stringify({ agent: 'social', text: 'Дополнительный заголовок' }),
   });
   const extraHit = kremlinHits.find((hit) => hit.body && hit.body.taskId === extra.body.id);
   assert.equal(extraHit.headers.authorization, 'Bearer plain-secret');
@@ -373,12 +373,12 @@ test('живой вебхук принимает оба вида ключа и �
   try {
     const failed = await json('/api/task', {
       method: 'POST', headers: pw,
-      body: JSON.stringify({ agent: 'temshik', text: 'Вебхук молчит, задача жива' }),
+      body: JSON.stringify({ agent: 'army', text: 'Вебхук молчит, задача жива' }),
     });
     assert.equal(failed.status, 201);
     assert.equal(failed.body.status, 'в очереди агента');
     assert.equal(failed.body.delivery, 'queue');
-    const queued = await json('/api/agents/temshik/tasks?status=open', { headers: tok });
+    const queued = await json('/api/agents/army/tasks?status=open', { headers: tok });
     assert.ok(queued.body.tasks.some((task) => task.id === failed.body.id));
   } finally {
     console.log = origLog;

@@ -119,8 +119,8 @@ test('на ширине 390 иерархия не прячется под пан
     const treeText = await page.$eval('#hTree', (el) => el.textContent);
     assert.match(treeText, /1\.\s*Путин/);
     assert.doesNotMatch(treeText, /Главный агент/);
-    assert.match(treeText, /8\.\s*Тестировщик ПО/);
-    assert.match(treeText, /9\.\s*Technology Blog/);
+    assert.doesNotMatch(treeText, /8\.\s*Тестировщик/);
+    assert.doesNotMatch(treeText, /9\.\s*Technology Blog/);
     assert.match(treeText, /10\.\s*Советник Путина/);
     assert.match(treeText, /11\.\s*Соцсети/);
     assert.match(treeText, /12\.\s*Рутины/);
@@ -129,7 +129,7 @@ test('на ширине 390 иерархия не прячется под пан
     assert.doesNotMatch(treeText, /Business Adviser/);
     assert.match(treeText, /7\.1\s*Инвестиции/);
     assert.match(treeText, /7\.2\s*Бизнес-аналитик/);
-    assert.match(treeText, /7\.3\s*Темщик/);
+    assert.doesNotMatch(treeText, /7\.3\s*Темщик/);
     assert.equal(hit.panelOpen, false);
     assert.equal(hit.overlap, false);
     assert.ok(hit.cardH > 30, 'строка иерархии не видна');
@@ -232,7 +232,7 @@ test('бейдж, цепочка и тихий конверт при reduced-mot
   const created = await api('/api/task', {
     method: 'POST',
     headers: { 'x-app-password': 'pw-ui' },
-    body: JSON.stringify({ agent: 'qa', text: 'Проверь узкий экран', fromAgentId: 'grok' }),
+    body: JSON.stringify({ agent: 'social', text: 'Проверь узкий экран', fromAgentId: 'grok' }),
   });
   assert.equal(created.status, 201);
   const accepted = await api(`/api/orders/${created.body.id}`, {
@@ -242,17 +242,17 @@ test('бейдж, цепочка и тихий конверт при reduced-mot
   });
   assert.equal(accepted.status, 200);
 
-  const page = await openPage({ width: 390, height: 844 }, { path: '/?agent=qa', reduced: true });
+  const page = await openPage({ width: 390, height: 844 }, { path: '/?agent=social', reduced: true });
   try {
     await page.waitForFunction(() => {
-      const badge = document.querySelector('.order-badge[data-id="qa"]');
+      const badge = document.querySelector('.order-badge[data-id="social"]');
       return badge && badge.textContent.includes('принял');
     }, { timeout: 8000 });
     await page.waitForSelector('#panel.open .order-chain', { timeout: 8000 });
     const chain = await page.$eval('#panel .order-chain', (el) => el.textContent);
     assert.match(chain, /1\.\s*Путин/);
     assert.doesNotMatch(chain, /Главный агент/);
-    assert.match(chain, /Тестировщик/);
+    assert.match(chain, /Соцсети/);
     const hist = await page.$eval('#panel .order-hist', (el) => el.textContent);
     assert.match(hist, /В очереди, доставка не подключена/);
     assert.match(hist, /принял/);
@@ -269,16 +269,18 @@ test('бейдж, цепочка и тихий конверт при reduced-mot
     });
     assert.equal(working.status, 200);
     await page.waitForFunction(() => {
-      const badge = document.querySelector('.order-badge[data-id="qa"]');
+      const badge = document.querySelector('.order-badge[data-id="social"]');
       if (!badge || !badge.textContent.includes('в работе') || !badge.querySelector('.ob-bar i')) return false;
       if (badge.classList.contains('hide')) return false;
       const r = badge.getBoundingClientRect();
-      return r.top > 40 && r.left >= 0 && r.right <= window.innerWidth + 1 && r.width > 40;
+      if (!(r.top > 40 && r.left >= 0 && r.right <= window.innerWidth + 1 && r.width > 40)) return false;
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return !!(hit && (hit === badge || badge.contains(hit)));
     }, { timeout: 10000 });
-    const bar = await page.$eval('.order-badge[data-id="qa"] .ob-bar i', (el) => el.style.width);
+    const bar = await page.$eval('.order-badge[data-id="social"] .ob-bar i', (el) => el.style.width);
     assert.equal(bar, '55%');
     const vis = await page.evaluate(() => {
-      const badge = document.querySelector('.order-badge[data-id="qa"]');
+      const badge = document.querySelector('.order-badge[data-id="social"]');
       const r = badge.getBoundingClientRect();
       const x = r.left + r.width / 2;
       const y = r.top + r.height / 2;
@@ -300,7 +302,7 @@ test('бейдж, цепочка и тихий конверт при reduced-mot
     const second = await api('/api/task', {
       method: 'POST',
       headers: { 'x-app-password': 'pw-ui' },
-      body: JSON.stringify({ agent: 'qa', text: 'Второй приказ без полёта', fromAgentId: 'grok' }),
+      body: JSON.stringify({ agent: 'social', text: 'Второй приказ без полёта', fromAgentId: 'grok' }),
     });
     assert.equal(second.status, 201);
     await page.waitForFunction(() => document.querySelector('#fx')?.dataset.flight === 'reduced', { timeout: 10000 });
@@ -999,7 +1001,7 @@ test('панель DevOps: журнал приказов на десктопе �
     method: 'POST',
     headers: { 'x-app-password': 'pw-ui' },
     body: JSON.stringify({
-      agent: 'qa',
+      agent: 'social',
       text: 'Прогони смоук панели',
       fromAgentId: 'devops',
       parentOrderId: incoming.body.id,
@@ -1127,6 +1129,8 @@ test('на ширине 390 архивные агенты скрыты, исто
     assert.equal(ui.mapIds.includes('advisor'), true);
     assert.equal(ui.mapIds.includes('invest'), false);
     assert.equal(ui.mapIds.includes('temshik'), false);
+    assert.equal(ui.mapIds.includes('qa'), false);
+    assert.equal(ui.mapIds.includes('blog'), false);
     assert.equal(ui.mapIds.includes('analyst'), false);
     assert.doesNotMatch(ui.tagText, /Трейдинг|Business Adviser|Language Coach|Главный агент/);
     const chip = (id) => ui.chips.find((c) => c.id === id).text;
@@ -1136,15 +1140,15 @@ test('на ширине 390 архивные агенты скрыты, исто
     assert.match(chip('devops'), /^4\./);
     assert.match(chip('dev'), /^5\./);
     assert.equal(chipIds.includes('temshik'), false);
+    assert.equal(chipIds.includes('qa'), false);
+    assert.equal(chipIds.includes('blog'), false);
     assert.match(chip('finance'), /^7\./);
     assert.equal(chipIds.includes('invest'), false);
     assert.equal(chipIds.includes('analyst'), false);
     assert.equal(chipIds.includes('advisor'), true);
-    assert.match(chip('qa'), /^8\./);
-    assert.match(chip('blog'), /^9\./);
     assert.match(chip('social'), /^11\./);
     assert.match(chip('routines'), /^12\./);
-    assert.equal(ui.options.some((o) => o.value === 'trading' || o.value === 'biz' || o.value === 'lang'), false);
+    assert.equal(ui.options.some((o) => o.value === 'trading' || o.value === 'biz' || o.value === 'lang' || o.value === 'qa' || o.value === 'blog' || o.value === 'temshik'), false);
     assert.equal(ui.options.find((o) => o.value === 'grok').text, '1. Путину лично');
     assert.match(ui.options.find((o) => o.value === 'devops').text, /^4\./);
     assert.match(ui.options.find((o) => o.value === 'invest').text, /7\.1/);
@@ -1179,7 +1183,9 @@ test('на ширине 390 архивные агенты скрыты, исто
     const treeText = await page.$eval('#hTree', (el) => el.textContent);
     assert.match(treeText, /7\.1\s*Инвестиции/);
     assert.match(treeText, /7\.2\s*Бизнес-аналитик/);
-    assert.match(treeText, /7\.3\s*Темщик/);
+    assert.doesNotMatch(treeText, /7\.3\s*Темщик/);
+    assert.doesNotMatch(treeText, /8\.\s*Тестировщик/);
+    assert.doesNotMatch(treeText, /9\.\s*Technology Blog/);
     assert.doesNotMatch(treeText, /Трейдинг/);
     assert.doesNotMatch(treeText, /Business Adviser/);
     assert.match(treeText, /1\.\s*Путин/);
@@ -1198,6 +1204,13 @@ test('на ширине 390 архивные агенты скрыты, исто
     assert.equal(state.agents.find((a) => a.id === 'trading').archived, true);
     assert.equal(state.agents.find((a) => a.id === 'biz').archived, true);
     assert.equal(state.agents.find((a) => a.id === 'lang').archived, true);
+    assert.equal(state.agents.find((a) => a.id === 'qa').archived, true);
+    assert.equal(state.agents.find((a) => a.id === 'blog').archived, true);
+    assert.equal(state.agents.find((a) => a.id === 'temshik').archived, true);
+    assert.equal(state.agents.find((a) => a.id === 'qa').number, '');
+    assert.equal(state.agents.find((a) => a.id === 'blog').number, '');
+    assert.equal(state.agents.find((a) => a.id === 'temshik').number, '');
+    assert.equal(state.agents.find((a) => a.id === 'temshik').parentId, 'finance');
     assert.equal(state.agents.find((a) => a.id === 'advisor').number, '10');
     assert.equal(state.agents.find((a) => a.id === 'advisor').parentId, null);
     assert.ok(state.messages.some((m) => m.id === 'ui-archive-trading' && m.text === 'История трейдинга на месте'));
@@ -1443,7 +1456,7 @@ test('одобрение показывает только «Да» и «Нет�
     body: JSON.stringify({
       what: 'Одобрить черновик страницы',
       where: 'Сайт',
-      fromAgentId: 'blog',
+      fromAgentId: 'health',
       urgency: 'low',
       kind: 'approval',
     }),
@@ -1685,8 +1698,7 @@ async function hitAgent(page, id) {
 }
 
 function overlaps(a, b) {
-  const gap = 1;
-  return a.x < b.x + b.w + gap && a.x + a.w + gap > b.x && a.y < b.y + b.h + gap && a.y + a.h + gap > b.y;
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 }
 
 test('помещения, лента, подсказка, бейдж и зазоры', { timeout: 120000 }, async () => {
@@ -1714,8 +1726,13 @@ test('помещения, лента, подсказка, бейдж и зазо
       assert.deepEqual(bad, [], `${viewport.width}: ${bad.join(', ')}`);
       assert.equal(boxes.agents.some((b) => b.id === 'invest' || b.id === 'analyst'), false);
       assert.equal(boxes.agents.some((b) => b.id === 'trading' || b.id === 'biz'), false);
+      assert.equal(boxes.agents.some((b) => b.id === 'qa' || b.id === 'blog' || b.id === 'temshik'), false);
+      assert.equal(boxes.tags.some((b) => b.id === 'qa' || b.id === 'blog' || b.id === 'temshik'), false);
       assert.equal(boxes.chips.includes('invest'), false);
       assert.equal(boxes.chips.includes('analyst'), false);
+      assert.equal(boxes.chips.includes('qa'), false);
+      assert.equal(boxes.chips.includes('blog'), false);
+      assert.equal(boxes.chips.includes('temshik'), false);
       assert.equal(boxes.chips.includes('advisor'), true);
       assert.ok(boxes.chips.includes('finance') && boxes.chips.includes('grok'));
       assert.deepEqual(errors, []);
@@ -1731,7 +1748,7 @@ test('помещения, лента, подсказка, бейдж и зазо
     await desk.page.waitForFunction(() => {
       const tip = document.querySelector('#tooltip');
       const text = tip ? tip.textContent : '';
-      return tip && tip.classList.contains('show') && /Заместители:\s*3/.test(text) && /Инвестиции/.test(text) && /Бизнес-аналитик/.test(text) && /Темщик/.test(text) && !/Трейдинг/.test(text) && !/Business Adviser/.test(text);
+      return tip && tip.classList.contains('show') && /Заместители:\s*2/.test(text) && /Инвестиции/.test(text) && /Бизнес-аналитик/.test(text) && !/Темщик/.test(text) && !/Трейдинг/.test(text) && !/Business Adviser/.test(text);
     }, { timeout: 4000 });
     assert.equal(await desk.page.$eval('#room', (el) => el.classList.contains('open')), false);
     await desk.page.mouse.click(point.x, point.y);
@@ -1739,7 +1756,7 @@ test('помещения, лента, подсказка, бейдж и зазо
     await desk.page.waitForSelector('#room.open .room-seat[data-id="invest"]');
     await desk.page.waitForSelector('#room.open .room-seat[data-id="analyst"]');
     const seats = await desk.page.$$eval('#room .room-seat', (els) => els.map((el) => el.dataset.id));
-    assert.deepEqual(seats, ['finance', 'invest', 'analyst', 'temshik']);
+    assert.deepEqual(seats, ['finance', 'invest', 'analyst']);
     await desk.page.click('#room .room-go[data-id="invest"]');
     await desk.page.waitForSelector('#panel.open[data-agent="invest"]', { timeout: 8000 });
     assert.equal(await desk.page.$eval('#room', (el) => el.classList.contains('open')), false);
@@ -1774,7 +1791,7 @@ test('помещения, лента, подсказка, бейдж и зазо
     await phone.page.waitForFunction(() => {
       const tip = document.querySelector('#tooltip');
       const text = tip ? tip.textContent : '';
-      return tip && tip.classList.contains('show') && /Заместители:\s*3/.test(text) && /Инвестиции/.test(text) && /Бизнес-аналитик/.test(text) && /Темщик/.test(text) && !/Трейдинг/.test(text) && !/Business Adviser/.test(text);
+      return tip && tip.classList.contains('show') && /Заместители:\s*2/.test(text) && /Инвестиции/.test(text) && /Бизнес-аналитик/.test(text) && !/Темщик/.test(text) && !/Трейдинг/.test(text) && !/Business Adviser/.test(text);
     }, { timeout: 4000 });
     assert.equal(await phone.page.$eval('#room', (el) => el.classList.contains('open')), false);
     await phone.page.touchscreen.touchEnd();

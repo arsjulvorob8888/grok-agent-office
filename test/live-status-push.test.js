@@ -227,18 +227,18 @@ test('принятый POST, в том числе повторный, пишет
 test('серверный проход окна снимает живой ход и пишет событие', async () => {
   const sse = await openSse();
   try {
-    const posted = await postStatus({ agentId: 'qa', status: 'working', doing: 'окно' });
+    const posted = await postStatus({ agentId: 'social', status: 'working', doing: 'окно' });
     assert.equal(posted.status, 200, JSON.stringify(posted.body));
     const seen = await waitFor(() => sse.text().includes('event: state'));
     assert.equal(seen, true);
     const marks = sse.text().split('event: state').length;
-    const person = state.agents.find((item) => item.id === 'qa');
+    const person = state.agents.find((item) => item.id === 'social');
     person.live.until = new Date(Date.now() - 1000).toISOString();
     runLiveSweep();
     const got = await waitFor(() => sse.text().split('event: state').length > marks);
     assert.equal(got, true, sse.text());
     assert.equal(sse.text().includes('окно'), false);
-    const view = (await json('/api/state')).body.agents.find((item) => item.id === 'qa');
+    const view = (await json('/api/state')).body.agents.find((item) => item.id === 'social');
     assert.equal(view.activity, 'resting');
     assert.equal(view.doing, null);
   } finally {

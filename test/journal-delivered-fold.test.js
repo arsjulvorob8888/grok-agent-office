@@ -162,10 +162,10 @@ if (!puppeteer || !chrome) {
       const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
     });
     base = `http://127.0.0.1:${server.address().port}`;
-    const saved = await fetch(`${base}/api/agents/qa/delivery`, {
+    const saved = await fetch(`${base}/api/agents/army/delivery`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', 'x-app-password': 'pw-fold' },
-      body: JSON.stringify({ url: `${hookOrigin}/qa`, key: 'fold-key-SHOULD-NOT-SHOW' }),
+      body: JSON.stringify({ url: `${hookOrigin}/army`, key: 'fold-key-SHOULD-NOT-SHOW' }),
     });
     const savedBody = await saved.json();
     assert.equal(saved.status, 200, JSON.stringify(savedBody));
@@ -256,14 +256,14 @@ if (!puppeteer || !chrome) {
 
   test('на 1280 и 390 доставленное сразу в свёртке, счётчик равен открытым, без F5', { timeout: 120000 }, async () => {
     const cases = [
-      { width: 1280, height: 800, liveAgent: 'dev', putinAgent: 'blog' },
+      { width: 1280, height: 800, liveAgent: 'dev', putinAgent: 'health' },
       { width: 390, height: 844, liveAgent: 'social', putinAgent: 'finance' },
     ];
     for (const viewport of cases) {
       const fresh = `${FRESH} ${viewport.width}`;
       const live = `${LIVE} ${viewport.width}`;
       const putin = `${PUTIN} ${viewport.width}`;
-      const freshBody = await postTask('qa', fresh, 'owner');
+      const freshBody = await postTask('army', fresh, 'owner');
       assert.equal(freshBody.fromAgentId, 'owner');
       assert.equal(freshBody.sentRoute, 'agent');
       assert.equal(freshBody.deliveryLabel, 'Доставлено');

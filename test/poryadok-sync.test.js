@@ -814,13 +814,13 @@ test('нужда уходит в Порядок, прямое сообщение
     });
     assert.equal(tryRes.status, 201);
     const testRes = await post('/api/task', {
-      agent: 'qa',
+      agent: 'social',
       text: 'тест',
       fromAgentId: 'owner',
     });
     assert.equal(testRes.status, 201);
     const delegated = await post('/api/task', {
-      agent: 'qa',
+      agent: 'social',
       text: 'Это поручение агента',
       fromAgentId: 'dev',
       parentOrderId: order.id,

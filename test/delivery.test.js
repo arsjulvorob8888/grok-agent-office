@@ -450,7 +450,7 @@ test('2xx через вебхук агента или Путина делает 
   delete process.env.KREMLIN_WEBHOOK_KEY;
   process.env.KREMLIN_WEBHOOK_URL = '';
   process.env.KREMLIN_WEBHOOK_KEY = '';
-  for (const id of ['putin', 'qa', 'temshik', 'devops', 'routines']) {
+  for (const id of ['putin', 'social', 'army', 'devops', 'routines']) {
     const path = id === 'putin' ? '/api/delivery/putin' : `/api/agents/${id}/delivery`;
     const cleared = await call(path, {
       method: 'PUT',
@@ -468,12 +468,12 @@ test('2xx через вебхук агента или Путина делает 
   const quiet = await call('/api/task', {
     method: 'POST',
     headers: { 'x-app-password': 'pw-delivery' },
-    body: JSON.stringify({ agent: 'qa', text: 'fixture-task-quiet' }),
+    body: JSON.stringify({ agent: 'social', text: 'fixture-task-quiet' }),
   });
   assert.equal(quiet.status, 201);
   assert.equal(quiet.body.forwardStatus, null);
   assert.equal(quiet.body.deliveryLabel, 'нет маршрута доставки');
-  assert.equal(await activityOf('qa'), 'resting');
+  assert.equal(await activityOf('social'), 'resting');
 
   await call('/api/delivery/putin', {
     method: 'PUT',
@@ -483,11 +483,11 @@ test('2xx через вебхук агента или Путина делает 
   const viaPutin = await call('/api/task', {
     method: 'POST',
     headers: { 'x-app-password': 'pw-delivery' },
-    body: JSON.stringify({ agent: 'temshik', text: 'fixture-task-putin-live' }),
+    body: JSON.stringify({ agent: 'army', text: 'fixture-task-putin-live' }),
   });
   assert.equal(viaPutin.body.deliveryLabel, 'Доставлено');
   assert.equal(viaPutin.body.forwardStatus >= 200 && viaPutin.body.forwardStatus < 300, true);
-  assert.equal(await activityOf('temshik'), 'working');
+  assert.equal(await activityOf('army'), 'working');
 
   await call('/api/agents/devops/delivery', {
     method: 'PUT',
@@ -515,7 +515,7 @@ test('2xx через вебхук агента или Путина делает 
   assert.equal(viaAgent.body.deliveryLabel, 'Доставлено');
   assert.equal(viaAgent.body.forwardStatus >= 200 && viaAgent.body.forwardStatus < 300, true);
   assert.equal(await activityOf('routines'), 'working');
-  assert.equal(await activityOf('qa'), 'working');
+  assert.equal(await activityOf('social'), 'working');
 });
 
 test('без ключа шифра сохранение отказывает и не подменяет адрес', async () => {

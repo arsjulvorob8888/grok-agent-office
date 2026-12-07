@@ -156,7 +156,7 @@ describe('ответ агента через живой статус', { concurr
   });
 
   test('ответ на чужую задачу отвергается, Путин отвечает только за переданные им', async () => {
-    const own = await createTask('qa', 'Проверь сборку', 'grok');
+    const own = await createTask('social', 'Проверь сборку', 'grok');
     const stranger = await postStatus({
       agentId: 'dev',
       status: 'idle',
@@ -180,8 +180,8 @@ describe('ответ агента через живой статус', { concurr
     deliver(own.id);
     const after = await json('/api/state');
     assert.equal(taskReplies(after.body.messages, own.id).length, 1);
-    assert.equal(Feed.replyWaitCaption(after.body.tasks, after.body.messages, 'qa'), '');
-    const feed = Feed.messagesForAgent(after.body.messages, after.body.tasks, 'qa')
+    assert.equal(Feed.replyWaitCaption(after.body.tasks, after.body.messages, 'social'), '');
+    const feed = Feed.messagesForAgent(after.body.messages, after.body.tasks, 'social')
       .filter((message) => message.role === 'agent' && message.taskId === own.id);
     assert.equal(feed.length, 1);
 
@@ -195,7 +195,7 @@ describe('ответ агента через живой статус', { concurr
     assert.equal(refused.status, 400, JSON.stringify(refused.body));
     assert.equal(refused.body.error, 'Задача другого агента');
     const missing = await postStatus({
-      agentId: 'qa',
+      agentId: 'social',
       status: 'idle',
       taskId: 't-no-such',
       reply: 'нет',
@@ -237,11 +237,11 @@ describe('ответ агента через живой статус', { concurr
   });
 
   test('тот же токен живого статуса принимается на POST /api/messages', async () => {
-    const task = await createTask('blog', 'Черновик');
+    const task = await createTask('health', 'Черновик');
     const denied = await json('/api/messages', {
       method: 'POST',
       headers: { Authorization: 'Bearer tok-status-reply' },
-      body: JSON.stringify({ agentId: 'blog', role: 'agent', taskId: task.id, text: 'нет' }),
+      body: JSON.stringify({ agentId: 'health', role: 'agent', taskId: task.id, text: 'нет' }),
     });
     assert.equal(denied.status, 401);
 
@@ -249,20 +249,20 @@ describe('ответ агента через живой статус', { concurr
       method: 'POST',
       headers: { Authorization: 'Bearer status-reply' },
       body: JSON.stringify({
-        agentId: 'Technology Blog · Кремль',
+        agentId: 'Здоровье и спорт · Кремль',
         role: 'agent',
         taskId: task.id,
         text: 'Черновик готов',
       }),
     });
     assert.equal(reply.status, 201, JSON.stringify(reply.body));
-    assert.equal(reply.body.message.agentId, 'blog');
+    assert.equal(reply.body.message.agentId, 'health');
     assert.equal(reply.body.message.taskId, task.id);
 
     const again = await json('/api/messages', {
       method: 'POST',
       headers: { Authorization: 'Bearer status-reply' },
-      body: JSON.stringify({ agentId: 'blog', role: 'agent', taskId: task.id, text: 'Черновик готов' }),
+      body: JSON.stringify({ agentId: 'health', role: 'agent', taskId: task.id, text: 'Черновик готов' }),
     });
     assert.equal(again.status, 200, JSON.stringify(again.body));
     assert.equal(again.body.duplicate, true);
@@ -272,7 +272,7 @@ describe('ответ агента через живой статус', { concurr
     deliver(task.id);
     assert.equal(Feed.replyWaitCaption(stateBody.tasks.map((item) => (
       item.id === task.id ? { ...item, forwardStatus: 200 } : item
-    )), stateBody.messages, 'blog'), '');
+    )), stateBody.messages, 'health'), '');
   });
 
   test('ответ делит лимит с /api/messages, пинг без ответа — нет', async () => {

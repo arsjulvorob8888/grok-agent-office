@@ -25,7 +25,6 @@ const PARENT_DISTRICT = 'Китай-город · Ильинка';
 const DEPUTIES = [
   ['invest', '7.1'],
   ['analyst', '7.2'],
-  ['temshik', '7.3'],
 ];
 
 function chromePath() {
@@ -256,7 +255,7 @@ test('строка журнала на 1280 и 390 не выше 40px: кому,
   }
 });
 
-test('у замов 7.1, 7.2 и 7.3 в панели район родителя', { timeout: 40000 }, async () => {
+test('у замов 7.1 и 7.2 в панели район родителя', { timeout: 40000 }, async () => {
   const state = await api('/api/state');
   assert.equal(state.status, 200);
   const byId = new Map(state.body.agents.map((agent) => [agent.id, agent]));

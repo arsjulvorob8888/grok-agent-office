@@ -374,7 +374,7 @@ test('пульс: токен, 404 и расчёт activity на сервере',
   const other = await json('/api/task', {
     method: 'POST',
     headers: { 'x-app-password': 'pw-act' },
-    body: JSON.stringify({ agent: 'dev', text: 'Вторая, только принятая', fromAgentId: 'qa' }),
+    body: JSON.stringify({ agent: 'dev', text: 'Вторая, только принятая', fromAgentId: 'social' }),
   });
   assert.equal(other.status, 201);
   await json(`/api/orders/${other.body.id}`, {
@@ -384,7 +384,7 @@ test('пульс: токен, 404 и расчёт activity на сервере',
   });
   const prefer = agentOf((await json('/api/state')).body, 'dev');
   assert.equal(prefer.currentTask, 'Собрать отчёт по активности');
-  assert.equal(agentOf((await json('/api/state')).body, 'qa').activity, 'working', 'отправитель свежего приказа тоже работает');
+  assert.equal(agentOf((await json('/api/state')).body, 'social').activity, 'working', 'отправитель свежего приказа тоже работает');
 
   const done = await json(`/api/orders/${task.body.id}`, {
     method: 'POST',
@@ -402,7 +402,7 @@ test('пульс: токен, 404 и расчёт activity на сервере',
   assert.equal(after.currentTask, null);
 
   process.env.ACTIVITY_WINDOW_MIN = '0.001';
-  const beat = await json('/api/agents/temshik/heartbeat', {
+  const beat = await json('/api/agents/army/heartbeat', {
     method: 'POST',
     headers: { 'x-agent-token': 'tok-act' },
     body: JSON.stringify({ note: 'минутный график' }),
@@ -411,7 +411,7 @@ test('пульс: токен, 404 и расчёт activity на сервере',
   assert.equal(beat.body.activity, 'working');
   assert.equal(beat.body.currentTask, 'минутный график');
   await new Promise((r) => setTimeout(r, 250));
-  const cooled = agentOf((await json('/api/state')).body, 'temshik');
+  const cooled = agentOf((await json('/api/state')).body, 'army');
   assert.equal(cooled.activity, 'resting');
   assert.equal(cooled.currentTask, null);
   assert.equal(cooled.lastSeenAt, beat.body.lastSeenAt);
@@ -419,14 +419,14 @@ test('пульс: токен, 404 и расчёт activity на сервере',
   const hold = await json('/api/task', {
     method: 'POST',
     headers: { 'x-app-password': 'pw-act' },
-    body: JSON.stringify({ agent: 'temshik', text: 'Держит приказ после пульса', fromAgentId: 'grok' }),
+    body: JSON.stringify({ agent: 'army', text: 'Держит приказ после пульса', fromAgentId: 'grok' }),
   });
   await json(`/api/orders/${hold.body.id}`, {
     method: 'POST',
     headers: { 'x-agent-token': 'tok-act' },
     body: JSON.stringify({ status: 'accepted' }),
   });
-  const still = agentOf((await json('/api/state')).body, 'temshik');
+  const still = agentOf((await json('/api/state')).body, 'army');
   assert.equal(still.activity, 'working');
   assert.equal(still.currentTask, 'Держит приказ после пульса');
 

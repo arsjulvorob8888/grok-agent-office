@@ -106,7 +106,7 @@ test('«тест» владельца уходит дословно, автоп�
   const probe = await fetch(`${base}/api/task`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-app-password': 'pw-hook-fields' },
-    body: JSON.stringify({ agent: 'qa', text: 'тест', fromAgentId: 'owner' }),
+    body: JSON.stringify({ agent: 'social', text: 'тест', fromAgentId: 'owner' }),
   });
   const created = await probe.json();
   assert.equal(probe.status, 201, JSON.stringify(created));
@@ -121,7 +121,7 @@ test('«тест» владельца уходит дословно, автоп�
   const written = await fetch(`${base}/api/task`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-app-password': 'pw-hook-fields' },
-    body: JSON.stringify({ agent: 'qa', text: 'проверка связи', fromAgentId: 'owner' }),
+    body: JSON.stringify({ agent: 'social', text: 'проверка связи', fromAgentId: 'owner' }),
   });
   const linkTask = await written.json();
   assert.equal(written.status, 201, JSON.stringify(linkTask));

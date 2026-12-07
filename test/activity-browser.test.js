@@ -315,8 +315,8 @@ test('живой working виден на карте быстрее чем за 3
   const page = await openPage({ width: 1280, height: 800 });
   try {
     await page.waitForFunction(() => {
-      const fig = document.querySelector('#agents .agent[data-id="blog"]');
-      const chip = document.querySelector('#roster .chip[data-id="blog"]');
+      const fig = document.querySelector('#agents .agent[data-id="health"]');
+      const chip = document.querySelector('#roster .chip[data-id="health"]');
       return fig && fig.classList.contains('sleep')
         && chip && chip.classList.contains('sleep')
         && window.LiveStream && LiveStream.connected();
@@ -325,21 +325,21 @@ test('живой working виден на карте быстрее чем за 3
     const posted = await api('/api/agent-status', {
       method: 'POST',
       headers: { Authorization: 'Bearer status-aui' },
-      body: JSON.stringify({ agentId: 'Technology Blog · Кремль', status: 'working', doing: 'Черчу схему' }),
+      body: JSON.stringify({ agentId: 'Здоровье и спорт · Кремль', status: 'working', doing: 'Черчу схему' }),
     });
     assert.equal(posted.status, 200, JSON.stringify(posted.body));
     await page.waitForFunction(() => {
-      const fig = document.querySelector('#agents .agent[data-id="blog"]');
-      const chip = document.querySelector('#roster .chip[data-id="blog"]');
+      const fig = document.querySelector('#agents .agent[data-id="health"]');
+      const chip = document.querySelector('#roster .chip[data-id="health"]');
       return fig && fig.classList.contains('pulse') && chip && chip.classList.contains('pulse');
     }, { timeout: 3000 });
     const elapsed = Date.now() - started;
     assert.ok(elapsed < 3000, `карта обновилась за ${elapsed} мс`);
-    const chipTitle = await page.$eval('#roster .chip[data-id="blog"]', (el) => el.getAttribute('title') || '');
+    const chipTitle = await page.$eval('#roster .chip[data-id="health"]', (el) => el.getAttribute('title') || '');
     assert.match(chipTitle, /чем занят/);
     assert.match(chipTitle, /Черчу схему/);
-    await page.$eval('#roster .chip[data-id="blog"]', (el) => el.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
-    await page.click('#roster .chip[data-id="blog"]');
+    await page.$eval('#roster .chip[data-id="health"]', (el) => el.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+    await page.click('#roster .chip[data-id="health"]');
     await page.waitForSelector('#panel.open .status-line .now');
     const line = await page.$eval('#panel .status-line', (el) => el.innerText);
     assert.match(line, /чем занят/);
@@ -534,7 +534,7 @@ test('зелёная точка совпадает с яркостью фигу�
 });
 
 test('status=working и activity=resting дают одну точку, яркость и счётчик', { timeout: 40000 }, async () => {
-  const ids = ['finance', 'qa', 'social', 'advisor'];
+  const ids = ['finance', 'army', 'social', 'advisor'];
   const old = new Date(Date.now() - 20 * 60 * 1000).toISOString();
   for (const id of ids) {
     const agent = state.agents.find((item) => item.id === id);
@@ -562,7 +562,7 @@ test('status=working и activity=resting дают одну точку, ярко�
           return g > 140 && g > Number(match[1]) + 40 && g > Number(match[3]) + 40;
         };
         const token = (el) => [...el.classList].find((name) => name === 'working' || name === 'waiting' || name === 'idle') || '';
-        const rows = ['finance', 'qa', 'social', 'advisor'].map((id) => {
+        const rows = ['finance', 'army', 'social', 'advisor'].map((id) => {
           const agent = document.querySelector(`#agents .agent[data-id="${id}"]`);
           const mapDot = document.querySelector(`#overlay .tag[data-id="${id}"] .dot`);
           const chipDot = document.querySelector(`#roster .chip[data-id="${id}"] .st`);

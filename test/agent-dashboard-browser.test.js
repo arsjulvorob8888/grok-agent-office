@@ -188,9 +188,9 @@ async function openDirectDashboard() {
   });
   await page.evaluateOnNewDocument(() => localStorage.setItem('appPassword', 'pw-dash-ui'));
   await page.setViewport({ width: 1280, height: 800, isMobile: false, hasTouch: false, deviceScaleFactor: 1 });
-  await page.goto(`${base}/#agent=qa&view=dashboard`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${base}/#agent=social&view=dashboard`, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#agentDash.open', { timeout: 8000 });
-  await page.waitForSelector('#roster .chip[data-id="qa"]', { timeout: 8000 });
+  await page.waitForSelector('#roster .chip[data-id="social"]', { timeout: 8000 });
   await page.click('[role="tab"][data-tab="tasks"]');
   await page.waitForFunction(() => location.hash.includes('tab=tasks'));
   return page;
@@ -202,10 +202,10 @@ async function assertAgentPanel(page, how) {
   await page.waitForFunction(() => {
     const panel = document.querySelector('#panel.open');
     return location.href.startsWith('http')
-      && location.hash.includes('agent=qa')
+      && location.hash.includes('agent=social')
       && !location.hash.includes('view=dashboard')
       && panel
-      && panel.dataset.agent === 'qa'
+      && panel.dataset.agent === 'social'
       && !document.querySelector('#agentDash.open');
   }, { timeout: 4000 });
 }
@@ -236,8 +236,8 @@ test('прямая ссылка дашборда закрывается на п�
   }
 });
 
-function quietQa() {
-  const agent = state.agents.find((item) => item.id === 'qa');
+function quietSocial() {
+  const agent = state.agents.find((item) => item.id === 'social');
   agent.now = 'тест';
   agent.status = 'idle';
   agent.live = null;
@@ -250,10 +250,10 @@ function quietQa() {
 }
 
 test('обзор не показывает устаревший now, когда агент спит или задачи нет', { timeout: 30000 }, async () => {
-  quietQa();
+  quietSocial();
   const asleep = await openPage(1280, 800);
   try {
-    await asleep.goto(`${base}/#agent=qa&view=dashboard&tab=overview`, { waitUntil: 'domcontentloaded' });
+    await asleep.goto(`${base}/#agent=social&view=dashboard&tab=overview`, { waitUntil: 'domcontentloaded' });
     await asleep.waitForFunction(() => {
       const text = document.getElementById('dashMain') ? document.getElementById('dashMain').textContent : '';
       return text.includes('Спит') && text.includes('Сейчас нет задачи');
@@ -265,7 +265,7 @@ test('обзор не показывает устаревший now, когда 
     assert.equal(sleeping.now, null);
     assert.equal(sleeping.text.includes('тест'), false);
 
-    const agent = quietQa();
+    const agent = quietSocial();
     agent.status = 'idle';
     agent.lastStatusAt = new Date().toISOString();
     await asleep.reload({ waitUntil: 'domcontentloaded' });
@@ -284,7 +284,7 @@ test('обзор не показывает устаревший now, когда 
     await asleep.close();
   }
 
-  const agent = quietQa();
+  const agent = quietSocial();
   agent.live = {
     status: 'working',
     doing: 'Гоняю регрессию',
@@ -294,7 +294,7 @@ test('обзор не показывает устаревший now, когда 
   agent.now = 'Свежий ход';
   const busy = await openPage(1280, 800);
   try {
-    await busy.goto(`${base}/#agent=qa&view=dashboard&tab=overview`, { waitUntil: 'domcontentloaded' });
+    await busy.goto(`${base}/#agent=social&view=dashboard&tab=overview`, { waitUntil: 'domcontentloaded' });
     await busy.waitForFunction(() => {
       const now = document.querySelector('.dash-now');
       const text = document.getElementById('dashMain') ? document.getElementById('dashMain').textContent : '';

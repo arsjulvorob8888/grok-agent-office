@@ -63,7 +63,7 @@ const STATUS_LABELS = {
 //        routines, health, sage, vacant, generic.
 // tier — main (Путин), dept (направление), sub (помощник, parentId), extra (союзник).
 // Номер на карте — среди видимых агентов, без пропусков. Помощники Финансов: 7.1, 7.2.
-// trading, biz и lang в архиве и на экран не выходят. Карточка 7.1 — invest,
+// trading, biz, lang, temshik, blog и qa в архиве и на экран не выходят. Карточка 7.1 — invest,
 // к ней привязан бот «Инвестиции · Кремль» (прежний trading). Карточка 7.2 —
 // analyst, к ней привязан бот «Бизнес-аналитик · Кремль».
 // grokAgentId — id агента в Grok. Для посевного агента это поле карточки из кода:
@@ -82,7 +82,7 @@ const SEED_AGENTS = [
     grokAgentId: '8b9d4ad0-4222-49a8-84b4-b125d3b7ec01',
     x: 800,
     y: 540,
-    links: ['army', 'poker', 'devops', 'dev', 'qa', 'temshik', 'blog', 'finance', 'advisor', 'sage', 'social', 'routines', 'health'],
+    links: ['army', 'poker', 'devops', 'dev', 'finance', 'advisor', 'sage', 'social', 'routines', 'health'],
     responsibilities: [
       'Принимает задачи и распределяет их по направлениям',
       'Следит за сроками и качеством результатов',
@@ -200,6 +200,7 @@ const SEED_AGENTS = [
     district: 'Замоскворечье',
     kind: 'temshik',
     tier: 'dept',
+    archived: true,
     grokAgentId: '6a1deccc-2411-4fd1-8da7-e7ba9fce6df2',
     x: 960,
     y: 790,
@@ -219,6 +220,7 @@ const SEED_AGENTS = [
     district: 'Останкино',
     kind: 'blog',
     tier: 'dept',
+    archived: true,
     order: 9,
     grokAgentId: '118a97ac-2030-4f25-b684-ac19252fb4aa',
     x: 845,
@@ -301,6 +303,7 @@ const SEED_AGENTS = [
     district: 'Лефортово',
     kind: 'qa',
     tier: 'dept',
+    archived: true,
     order: 8,
     grokAgentId: '892a92c9-8133-48d2-b22d-c77e653309af',
     x: 1500,
@@ -503,7 +506,7 @@ function prepareRoster(list) {
     return agent;
   });
   for (const agent of agents) {
-    if (!agent.parentId) continue;
+    if (!agent.parentId || agent.archived) continue;
     const parent = agents.find((a) => a.id === agent.parentId);
     if (parent && !parent.links.includes(agent.id)) parent.links.push(agent.id);
   }

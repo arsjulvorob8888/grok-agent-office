@@ -83,7 +83,7 @@ async function api(pathname, opts = {}) {
 
 test('фраза адреса зависит от проверки и не говорит «вебхук»', () => {
   const ok = { id: 'dev', deliveryRoute: 'agent', linkCheck: { phase: 'ok', answeredAt: '2026-11-22T20:09:00.000Z' } };
-  const down = { id: 'qa', deliveryRoute: 'agent', linkCheck: { phase: 'down' } };
+  const down = { id: 'social', deliveryRoute: 'agent', linkCheck: { phase: 'down' } };
   const checking = { id: 'army', deliveryRoute: 'agent', linkCheck: { phase: 'checking' } };
   assert.equal(feed.cardRouteLine(ok), '');
   assert.equal(feed.agentAddressPlain(), PLAIN);
@@ -148,7 +148,7 @@ test('связь в порядке уходит в свёрнутое «Служ
   assert.equal(ack.status, 200, JSON.stringify(ack.body));
   assert.equal(ack.body.acknowledged, true);
 
-  const failed = await api('/api/agents/qa/delivery', {
+  const failed = await api('/api/agents/social/delivery', {
     method: 'PUT',
     headers: { 'x-app-password': 'pw-words' },
     body: JSON.stringify({ url: `${origin}/down`, key: KEY }),
@@ -193,7 +193,7 @@ test('связь в порядке уходит в свёрнутое «Служ
     await okPage.close();
   }
 
-  const badPage = await openAgent('qa');
+  const badPage = await openAgent('social');
   try {
     await badPage.waitForFunction(() => {
       const card = document.querySelector('#panel.open [data-direct-card]');

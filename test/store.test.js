@@ -149,7 +149,7 @@ async function seedOffice(base) {
     method: 'POST',
     headers: { 'x-app-password': 'pw-test' },
     body: JSON.stringify({
-      agent: 'qa',
+      agent: 'social',
       text: 'Проверь сохранение',
       fromAgentId: 'dev',
       parentOrderId: parent.body.id,
@@ -191,7 +191,7 @@ async function seedOffice(base) {
   const auto = await json(base, '/api/messages', {
     method: 'POST',
     headers: { 'x-agent-token': 'tok-test' },
-    body: JSON.stringify({ agentId: 'qa', role: 'agent', taskId: child.body.id, text: 'Без своего id' }),
+    body: JSON.stringify({ agentId: 'social', role: 'agent', taskId: child.body.id, text: 'Без своего id' }),
   });
   assert.equal(auto.status, 201);
 
@@ -201,11 +201,11 @@ async function seedOffice(base) {
     body: JSON.stringify({
       what: 'Подтвердить черновик',
       where: 'Чат Темщика',
-      fromAgentId: 'temshik',
+      fromAgentId: 'army',
       urgency: 'low',
       kind: 'approval',
       docUrl: 'https://example.com/doc',
-      participants: ['dev', 'temshik'],
+      participants: ['dev', 'army'],
     }),
   });
   assert.equal(need.status, 201);
@@ -412,7 +412,7 @@ describe('хранилище', { concurrency: 1 }, () => {
       const created = await json(first.base, '/api/task', {
         method: 'POST',
         headers: { 'x-app-password': 'pw-test' },
-        body: JSON.stringify({ agent: 'qa', text: 'Нейтральная запись между процессами', fromAgentId: 'owner' }),
+        body: JSON.stringify({ agent: 'social', text: 'Нейтральная запись между процессами', fromAgentId: 'owner' }),
       });
       assert.equal(created.status, 201);
       taskId = created.body.id;
@@ -432,7 +432,7 @@ describe('хранилище', { concurrency: 1 }, () => {
       const saved = state.body.tasks.find((task) => task.id === taskId);
       assert.ok(saved);
       assert.equal(saved.text, 'Нейтральная запись между процессами');
-      assert.equal(saved.agentId, 'qa');
+      assert.equal(saved.agentId, 'social');
       assert.equal(saved.fromAgentId, 'owner');
       assert.equal(saved.orderStatus, 'accepted');
       assert.equal(saved.note, 'Владелец ждёт');
@@ -529,7 +529,7 @@ describe('хранилище', { concurrency: 1 }, () => {
       });
       assert.equal(blocked.status, 409);
       assert.ok(child);
-      assert.equal(child.agentId, 'qa');
+      assert.equal(child.agentId, 'social');
       assert.equal(child.fromAgentId, 'dev');
       assert.equal(child.parentOrderId, made.parent.id);
       assert.equal(child.orderStatus, 'sent');
@@ -589,7 +589,7 @@ describe('хранилище', { concurrency: 1 }, () => {
       assert.ok(savedNeed.body.closedAt);
       assert.equal(savedNeed.body.kind, 'approval');
       assert.equal(savedNeed.body.docUrl, 'https://example.com/doc');
-      assert.deepEqual(savedNeed.body.participants, ['dev', 'temshik']);
+      assert.deepEqual(savedNeed.body.participants, ['dev', 'army']);
       assert.ok(savedNeed.body.updatedAt);
       const savedFinance = await json(second.base, '/api/needs/need-finance', {
         headers: { 'x-app-password': 'pw-test' },
@@ -635,7 +635,7 @@ describe('хранилище', { concurrency: 1 }, () => {
       const nextMessage = await json(second.base, '/api/messages', {
         method: 'POST',
         headers: { 'x-agent-token': 'tok-test' },
-        body: JSON.stringify({ agentId: 'qa', role: 'agent', taskId: made.child.id, text: 'Следующий номер сообщения' }),
+        body: JSON.stringify({ agentId: 'social', role: 'agent', taskId: made.child.id, text: 'Следующий номер сообщения' }),
       });
       assert.equal(nextMessage.status, 201);
       assert.equal(nextMessage.body.message.id, 'm-2');
