@@ -319,6 +319,12 @@ test('HUD: правка, перезагрузка, перенос и откат'
     assert.equal(await fold.locator('.fn').getAttribute('title'), 'идеи, по которым мозгу нужен твой ответ');
     assert.equal(await page.locator('#gx-ov .gx-fold .fs').count(), 0);
     await page.click('#gx-ov .gx-fold .fn');
+    await page.waitForSelector('#g-clear-open');
+    await page.click('#g-clear-open');
+    await page.waitForSelector('#g-clear');
+    assert.match(await page.locator('#g-clear').innerText(), /Убрать все 1 идей из папки ЖДУТ ТВОЕГО РЕШЕНИЯ в архив/);
+    await page.click('#g-clear-no');
+    assert.equal(await page.locator('#g-clear').count(), 0);
     await page.waitForSelector('#dlg .g-card');
     const cardTitle = await page.locator('#dlg .g-card b').first().innerText();
     await page.click('#dlg .g-card');
@@ -399,6 +405,17 @@ test('боевой HUD: правка переживает перезагрузк
     const help = page.locator('#g-help-box');
     if (await help.count() && await help.isVisible()) await page.click('#g-help-x');
     await page.screenshot({ path: path.join(shotDir, 'gornilo-switch.png') });
+    const beforeClear = await page.evaluate(async (origin) => (await fetch(`${origin}/api/state`)).json(), root);
+    await page.click('#gx-ov .gx-fold .fn');
+    await page.waitForSelector('#g-clear-open', { timeout: 15000 });
+    await page.click('#g-clear-open');
+    await page.waitForSelector('#g-clear');
+    assert.match(await page.locator('#g-clear').innerText(), /в архив/);
+    await page.click('#g-clear-no');
+    const afterCancel = await page.evaluate(async (origin) => (await fetch(`${origin}/api/state`)).json(), root);
+    assert.equal((afterCancel.queue || []).length, (beforeClear.queue || []).length);
+    assert.equal(((afterCancel.folders || {}).ready || []).length, ((beforeClear.folders || {}).ready || []).length);
+    await page.click('#dlg-x');
     const state = await page.evaluate(async (origin) => (await fetch(`${origin}/api/state`)).json(), root);
     const lists = []
       .concat(state.queue || [])

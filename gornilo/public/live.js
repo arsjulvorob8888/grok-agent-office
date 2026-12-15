@@ -70,6 +70,8 @@
       addSeed: (text) => send('POST', '/api/seeds', { text }),
       deleteNote: (id) => send('DELETE', `/api/notes/${encodeURIComponent(id)}`),
       decide: (id, decision, comment, why) => send('POST', '/api/decisions', { id, decision, comment: comment || '', why: why || '' }),
+      clearFolder: (status) => send('POST', `/api/folders/${encodeURIComponent(status)}/clear`, { confirm: true }),
+      restoreFolder: (status, ids) => send('POST', `/api/folders/${encodeURIComponent(status)}/restore`, { ids }),
       patchPitch: (id, body) => send('PATCH', `/api/pitch/${encodeURIComponent(id)}`, body),
       checkToken: (value) => send('POST', '/api/auth/check', { token: value }, value),
       brainNext: () => send('GET', '/api/brain/next'),

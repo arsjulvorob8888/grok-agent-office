@@ -730,6 +730,35 @@ test('три ошибки подряд выключают Горнило, зав
   }
 });
 
+test('очистка папки уходит в архив и возвращается', async () => {
+  const { app, port } = await boot();
+  try {
+    const first = await request(port, 'POST', '/api/seeds', { text: 'Первое зерно для очистки папки' }, 'test-token');
+    const second = await request(port, 'POST', '/api/seeds', { text: 'Второе зерно для очистки папки' }, 'test-token');
+    assert.equal(first.status, 201);
+    assert.equal(second.status, 201);
+    const denied = await request(port, 'POST', '/api/folders/queue/clear', {}, 'test-token');
+    assert.equal(denied.status, 400);
+    const cleared = await request(port, 'POST', '/api/folders/queue/clear', { confirm: true }, 'test-token');
+    assert.equal(cleared.status, 200);
+    assert.equal(cleared.json.count, 2);
+    const archived = await request(port, 'GET', '/api/state');
+    assert.equal(archived.json.queue.length, 0);
+    assert.equal(archived.json.archive.length, 2);
+    assert.match(archived.json.archive[0].comment, /очищено хозяином/);
+    assert.equal(archived.json.corrections.filter((row) => row.to === 'archive').length, 2);
+    assert.match(archived.json.events.at(-1).message, /очистил папку/);
+    const back = await request(port, 'POST', '/api/folders/queue/restore', { ids: cleared.json.ids }, 'test-token');
+    assert.equal(back.status, 200);
+    assert.equal(back.json.restored, 2);
+    const restored = await request(port, 'GET', '/api/state');
+    assert.equal(restored.json.queue.length, 2);
+    assert.equal(restored.json.archive.length, 0);
+  } finally {
+    await app.close();
+  }
+});
+
 test('искра хозяина пишется в базу и будит вебхук с ownerSeeds', async () => {
   const calls = [];
   const app = await createApp({

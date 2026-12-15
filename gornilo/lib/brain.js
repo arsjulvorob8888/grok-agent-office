@@ -466,6 +466,12 @@ async function applyResult({ store, body, emit, delayMs = 0 }) {
   };
 }
 
+function pushCorrection(draft, row) {
+  draft.corrections = Array.isArray(draft.corrections) ? draft.corrections : [];
+  draft.corrections.push(row);
+  if (draft.corrections.length > 50) draft.corrections.splice(0, draft.corrections.length - 50);
+}
+
 function rememberCorrection(draft, idea, to, why) {
   if (!idea || idea.decidedBy !== 'brain' || idea.status === to) return null;
   const row = {
@@ -476,9 +482,21 @@ function rememberCorrection(draft, idea, to, why) {
     comment: clipText(why, 200),
     at: new Date().toISOString(),
   };
-  draft.corrections = Array.isArray(draft.corrections) ? draft.corrections : [];
-  draft.corrections.push(row);
-  if (draft.corrections.length > 50) draft.corrections.splice(0, draft.corrections.length - 50);
+  pushCorrection(draft, row);
+  return row;
+}
+
+function rememberClear(draft, idea, at) {
+  if (!idea) return null;
+  const row = {
+    pitchId: idea.id,
+    title: idea.title || '',
+    from: idea.status,
+    to: 'archive',
+    comment: 'очищено хозяином, эти идеи не нужны',
+    at,
+  };
+  pushCorrection(draft, row);
   return row;
 }
 
@@ -710,6 +728,7 @@ module.exports = {
   pendingOwnerSeeds,
   applyResult,
   rememberCorrection,
+  rememberClear,
   moveToSlag,
   patchPitch,
 };

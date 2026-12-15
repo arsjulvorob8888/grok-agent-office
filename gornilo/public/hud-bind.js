@@ -58,13 +58,36 @@
       toast.style.cssText = 'position:fixed;left:50%;top:72px;transform:translateX(-50%);z-index:90;width:min(680px,calc(100% - 32px));background:#102226;color:#e7fff9;border:1px solid #3ee6d8;border-radius:4px;padding:16px 44px 16px 16px;cursor:pointer;box-shadow:0 12px 40px rgba(0,0,0,.45)';
       toast.innerHTML = '<button type="button" data-live-x aria-label="Закрыть" style="position:absolute;top:8px;right:8px;background:transparent;color:#ffb547;border:1px solid rgba(255,181,71,.5);width:32px;height:32px">✕</button><p id="live-toast-text" style="margin:0"></p>';
       document.body.appendChild(toast);
-      toast.addEventListener('click', () => { toast.hidden = true; });
+      toast.addEventListener('click', (event) => {
+        if (event.target.closest && event.target.closest('[data-undo]')) return;
+        toast.hidden = true;
+      });
     }
     toast.style.borderColor = kind === 'bad' ? '#ff6b5e' : kind === 'warn' ? '#ffb547' : '#3ee6d8';
     $('live-toast-text').textContent = text;
     toast.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { toast.hidden = true; }, 8000);
+    return toast;
+  }
+
+  function showUndo(text, action) {
+    const toast = showToast(text, 'ok');
+    const line = $('live-toast-text');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.undo = '1';
+    button.textContent = 'Отменить';
+    button.style.cssText = 'margin-left:8px;background:transparent;color:#ffd98a;border:1px solid #ffd98a';
+    line.appendChild(document.createTextNode(' '));
+    line.appendChild(button);
+    button.onclick = (event) => {
+      event.stopPropagation();
+      toast.hidden = true;
+      action().catch((error) => showToast(`Ошибка. ${error.message}`, 'bad'));
+    };
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toast.hidden = true; }, 30000);
   }
 
   function mskStamp(iso) {
@@ -203,6 +226,7 @@
   function allIdeas() {
     const bag = list(state && state.queue).concat(
       ['ready', 'puzzle', 'later', 'rework', 'slag'].flatMap((key) => list(folders()[key])),
+      list(state && state.archive),
     );
     const map = new Map();
     bag.forEach((idea) => { if (idea && idea.id && !map.has(idea.id)) map.set(idea.id, idea); });
@@ -758,7 +782,48 @@
 
   function openList(title, ideas, kind) {
     listContext = { title, ideas: ideas.slice(), kind };
-    openDialog(`<h4>${esc(title)} · ${ideas.length}</h4><p class="g-hint">${esc(FOLDER_HINT[kind] || '')}</p>${ideaCards(ideas, kind)}`);
+    const canClear = ['queue', 'ready', 'puzzle', 'rework', 'later', 'slag'].includes(kind);
+    const clear = canClear
+      ? `<p><button type="button" id="g-clear-open" data-clear="${esc(kind)}" ${ideas.length ? '' : 'disabled'} style="background:transparent;color:#8aa0bf;border:1px solid rgba(138,160,191,.45)">Очистить папку</button></p>`
+      : '';
+    openDialog(`<h4>${esc(title)} · ${ideas.length}</h4><p class="g-hint">${esc(FOLDER_HINT[kind] || '')}</p>${ideaCards(ideas, kind)}${clear}`);
+  }
+
+  function askClear(kind, title, count) {
+    const old = $('g-clear');
+    if (old) old.remove();
+    const box = document.createElement('div');
+    box.id = 'g-clear';
+    box.style.cssText = 'position:fixed;inset:0;z-index:95;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px';
+    const word = count > 5 ? '<label>Введите слово «очистить»<input id="g-clear-word" autocomplete="off" style="width:100%;margin-top:6px"></label>' : '';
+    box.innerHTML = `<div style="width:min(460px,100%);background:#0c161b;border:1px solid #ffb547;padding:16px"><p>Убрать все ${count} идей из папки ${esc(title)} в архив?</p>${word}<p id="g-clear-err" style="color:#ff8a84"></p><p style="display:flex;gap:8px;justify-content:flex-end"><button type="button" id="g-clear-no">Отмена</button><button type="button" id="g-clear-yes" style="background:#ff6b5e;color:#fff">Очистить</button></p></div>`;
+    document.body.appendChild(box);
+    const cancel = $('g-clear-no');
+    if (cancel) cancel.focus();
+    const close = () => box.remove();
+    cancel.onclick = close;
+    box.addEventListener('click', (event) => { if (event.target === box) close(); });
+    $('g-clear-yes').onclick = async () => {
+      const typed = ($('g-clear-word') || {}).value || '';
+      if (count > 5 && typed.trim().toLowerCase() !== 'очистить') {
+        $('g-clear-err').textContent = 'Введите слово «очистить».';
+        return;
+      }
+      try {
+        const result = await live.clearFolder(kind);
+        close();
+        const dlg = $('dlg');
+        if (dlg) dlg.classList.remove('on');
+        await refresh();
+        showUndo('Папка очищена', async () => {
+          await live.restoreFolder(kind, result.ids || []);
+          await refresh();
+          showToast('Папка возвращена', 'ok');
+        });
+      } catch (error) {
+        $('g-clear-err').textContent = error.message || 'Не удалось очистить.';
+      }
+    };
   }
 
   function showFolder(index) {
@@ -1001,7 +1066,7 @@
     if (header && !$('live-run')) {
       const bar = document.createElement('div');
       bar.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px';
-      bar.innerHTML = '<button type="button" id="g-power" aria-pressed="false" style="font-size:18px;font-weight:800;padding:10px 16px;background:#3a2422;color:#ffb4ae;border:1px solid #ff6b5e">Горнило выключено</button><button type="button" id="g-help" aria-label="Как работать" style="width:44px;height:44px;font-size:22px;background:transparent;color:#ffb547;border:1px solid rgba(255,181,71,.6)">?</button><strong id="g-cycle" style="color:#ffd98a"></strong><a href="#gx-q" id="g-wait" style="color:#ffb547;font-weight:800">ждут твоего решения: 0</a><button type="button" id="live-run">Запустить цикл</button><button type="button" id="live-key" style="background:transparent;color:#3ee6d8;border:1px solid rgba(80,220,210,.4)">Ключ</button><a href="/simple">Простой вид</a><a href="/theory">Теория</a><span id="live-status" style="color:#8fb0b4"></span>';
+      bar.innerHTML = '<button type="button" id="g-archive" style="background:transparent;color:#8aa0bf;border:1px solid rgba(138,160,191,.45)">Архив</button><button type="button" id="g-power" aria-pressed="false" style="font-size:18px;font-weight:800;padding:10px 16px;background:#3a2422;color:#ffb4ae;border:1px solid #ff6b5e">Горнило выключено</button><button type="button" id="g-help" aria-label="Как работать" style="width:44px;height:44px;font-size:22px;background:transparent;color:#ffb547;border:1px solid rgba(255,181,71,.6)">?</button><strong id="g-cycle" style="color:#ffd98a"></strong><a href="#gx-q" id="g-wait" style="color:#ffb547;font-weight:800">ждут твоего решения: 0</a><button type="button" id="live-run">Запустить цикл</button><button type="button" id="live-key" style="background:transparent;color:#3ee6d8;border:1px solid rgba(80,220,210,.4)">Ключ</button><a href="/simple">Простой вид</a><a href="/theory">Теория</a><span id="live-status" style="color:#8fb0b4"></span>';
       header.appendChild(bar);
     }
     if (!$('live-replay')) {
@@ -1027,6 +1092,8 @@
       box.style.cssText = 'width:100%;margin-top:6px;background:#0d1a1e;color:#eaf7f8;border:1px solid rgba(62,230,216,.35);border-radius:3px;padding:8px';
       $('c-dec').appendChild(box);
     }
+    const archiveButton = $('g-archive');
+    if (archiveButton) archiveButton.addEventListener('click', () => openList('АРХИВ', list(state && state.archive), 'archive'));
     $('g-power').addEventListener('click', () => {
       if (!state) return;
       const settings = structuredClone(state.settings);
@@ -1080,6 +1147,13 @@
       showQueue();
     });
     document.addEventListener('click', (event) => {
+      const clearButton = event.target.closest && event.target.closest('[data-clear]');
+      if (clearButton && listContext) {
+        event.preventDefault();
+        event.stopPropagation();
+        askClear(clearButton.getAttribute('data-clear'), listContext.title, listContext.ideas.length);
+        return;
+      }
       const sortButton = event.target.closest && event.target.closest('[data-sort]');
       if (sortButton && listContext) {
         event.preventDefault();

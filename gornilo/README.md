@@ -72,6 +72,7 @@ npm test --prefix gornilo
 - `POST /api/notes` `{ "text" }`
 - `DELETE /api/notes/:id`
 - `PUT /api/settings` — в том числе `settings.enabled` (Горнило включено) и `settings.pauseMinutes` (по умолчанию `0`: следующий цикл сразу после результата). В `GET /api/state` есть `settings.enabled`, `settings.pauseMinutes` и `nextCycleAt`.
+- `POST /api/folders/:status/clear` `{ "confirm": true }` — убрать все идеи папки `queue`, `ready`, `puzzle`, `rework`, `later` или `slag` в архив. Не удаляет. В `corrections` и в журнал пишется, что хозяину эти идеи не нужны. `POST /api/folders/:status/restore` `{ "ids" }` возвращает их на место.
 - `POST /api/decisions` `{ "id", "decision", "comment", "why" }` — decision: `queue`, `ready`, `puzzle`, `later`, `rework`, `slag`, `archive`. Это решение хозяина, `decidedBy` становится `owner`. Для `rework` и `slag` нужна пометка. Можно вернуть идею из Шлака. Если идея была разложена мозгом, перенос пишет `corrections[]`: `{ pitchId, title, from, to, comment, at }`. `why` — необязательное «почему?», одна строка. Последние 50 поправок есть в `GET /api/state`, в `GET /api/brain/next` и в теле вебхука цикла.
 - `POST /api/pitch/:id/slag` `{ "reason" }` — мозг переносит идею в шлак с причиной. Не удаляет и не пишет решение хозяина. Идеи в `ready`, `puzzle` и `later` отвечают `409`.
 - `PATCH /api/pitch/:id` — правка питча: `title`, `essence`, `task`, `analysis`, `pros`, `cons`, `projects`, `firstStep`, `links`, `scores`. В журнал и SSE пишется старое и новое. Статус и решение хозяина не меняются.

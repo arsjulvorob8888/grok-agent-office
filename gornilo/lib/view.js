@@ -71,6 +71,7 @@ function presentState(state, extra) {
     settings: state.settings,
     queue,
     folders,
+    archive: ideas.filter((idea) => idea.status === 'archive').map(publicIdea),
     progress: { decided, total: decided + queue.length },
     events: Array.isArray(state.events) ? state.events.slice(-80) : [],
     notes: Array.isArray(state.notes) ? state.notes : [],

@@ -90,6 +90,7 @@ a{color:var(--tq)}
       <span class="lamp" id="lamp"></span>
       <span class="mono" id="status"></span>
       <button type="button" id="run">Запустить цикл</button>
+      <button type="button" class="ghost" id="g-archive">Архив</button>
       <button type="button" class="ghost" id="key">Ключ</button>
     </div>
   </header>
@@ -301,7 +302,8 @@ function renderQueue() {
     <textarea id="comment" placeholder="Комментарий к решению"></textarea>
     ${idea.decidedBy === 'brain' ? '<input id="why" data-why placeholder="почему? можно пропустить">' : ''}
     <div class="actions">${DECISIONS.map(([id, label, cls], index) => `<button type="button" class="${cls}" data-decide="${id}">${index + 1}. ${label}</button>`).join('')}</div>
-    <p><button type="button" class="ghost" id="next">Следующая</button> <span class="muted">${queueIndex + 1} / ${queue.length}. Клавиши 1–5 и N.</span></p>`;
+    <p><button type="button" class="ghost" id="next">Следующая</button> <span class="muted">${queueIndex + 1} / ${queue.length}. Клавиши 1–5 и N.</span></p>
+    <p><button type="button" class="ghost" data-clear="queue">Очистить папку</button></p>`;
 }
 function pitchHtml(idea) {
   const links = (idea.links || []).map((link) => `<a href="${esc(link.url)}" target="_blank" rel="noopener">${esc(link.title || link.url)}</a>`).join(' · ');
@@ -356,13 +358,13 @@ function renderFolders() {
     const extraOf = (idea) => id === 'puzzle'
       ? ((idea.improves || []).map((item) => item.text || item.id).filter(Boolean).join(', ') ? `улучшает: ${(idea.improves || []).map((item) => item.text || item.id).filter(Boolean).join(', ')}` : '')
       : id === 'rework' ? (idea.missing ? `не хватает: ${idea.missing}` : '') : '';
-    return `<div><h3 class="mono" title="${esc(hint)}">${label} <span>${sorted.length}</span></h3>${sorted.map((idea, index) => simpleCard(idea, index, id, extraOf(idea))).join('') || '<p class="muted">пусто</p>'}</div>`;
+    return `<div><h3 class="mono" title="${esc(hint)}">${label} <span>${sorted.length}</span></h3>${sorted.map((idea, index) => simpleCard(idea, index, id, extraOf(idea))).join('') || '<p class="muted">пусто</p>'}<p><button type="button" class="ghost" data-clear="${esc(id)}" ${sorted.length ? '' : 'disabled'}>Очистить папку</button></p></div>`;
   }).join('');
   const slag = simpleSort((state.folders && state.folders.slag) || []);
   simpleLists.slag = slag.map((idea) => idea.id);
   const slagHead = document.querySelector('#slag').closest('section').querySelector('h2');
   if (slagHead) slagHead.textContent = `ШЛАК ${slag.length}`;
-  document.getElementById('slag').innerHTML = slag.map((idea, index) => simpleCard(idea, index, 'slag', idea.reason ? `причина: ${idea.reason}` : '')).join('') || '<p class="muted">Шлака нет.</p>';
+  document.getElementById('slag').innerHTML = `${slag.map((idea, index) => simpleCard(idea, index, 'slag', idea.reason ? `причина: ${idea.reason}` : '')).join('') || '<p class="muted">Шлака нет.</p>'}<p><button type="button" class="ghost" data-clear="slag" ${slag.length ? '' : 'disabled'}>Очистить папку</button></p>`;
 }
 
 function openKey(message) {
@@ -432,6 +434,30 @@ function paintSwitch() {
   wait.textContent = `ждут твоего решения: ${queue.length}`;
   wait.dataset.id = queue[0] ? queue[0].id : '';
 }
+function folderTitle(id) {
+  const row = FOLDERS.find((item) => item[0] === id);
+  if (row) return row[1];
+  if (id === 'queue') return 'Ждут решения';
+  if (id === 'slag') return 'ШЛАК';
+  return id;
+}
+function ideasOf(id) {
+  if (id === 'queue') return state.queue || [];
+  return (state.folders && state.folders[id]) || [];
+}
+function askSimpleClear(id) {
+  const ideas = ideasOf(id);
+  if (!ideas.length) return;
+  const name = folderTitle(id);
+  const word = ideas.length > 5 ? '<label>Введите слово «очистить»<input id="clear-word" autocomplete="off"></label>' : '';
+  openModal(`<h2>Очистить папку</h2><p>Убрать все ${ideas.length} идей из папки ${esc(name)} в архив?</p>${word}<p><button type="button" id="clear-no">Отмена</button> <button type="button" class="bad" id="clear-yes" data-clear-yes="${esc(id)}">Очистить</button></p><p id="clear-err" style="color:var(--red)"></p>`);
+  const cancel = document.getElementById('clear-no');
+  if (cancel) cancel.focus();
+}
+function openArchive() {
+  const ideas = state.archive || [];
+  openModal(`<h2>АРХИВ · ${ideas.length}</h2>${ideas.map((idea) => `<button type="button" class="ghost" data-open="${esc(idea.id)}" style="display:block;width:100%;text-align:left;margin-top:6px">${esc(idea.title)}</button>`).join('') || '<p>Архив пуст. Откройте идею и перенесите её в папку.</p>'}`);
+}
 function openHelp() {
   openModal(`<h2>Как работать</h2><ol>${HELP_STEPS.map((step) => `<li>${esc(step)}</li>`).join('')}</ol>`);
   document.getElementById('modal').dataset.help = '1';
@@ -474,6 +500,34 @@ document.body.addEventListener('click', (event) => {
     guarded(() => commit((settings) => { settings.enabled = !(state.settings && state.settings.enabled); }));
   }
   if (target.id === 'g-help') openHelp();
+  if (target.id === 'g-archive') openArchive();
+  if (target.id === 'clear-no') closeModal();
+  if (target.dataset.clearYes) {
+    const typed = (document.getElementById('clear-word') || {}).value || '';
+    const count = ideasOf(target.dataset.clearYes).length;
+    if (count > 5 && typed.trim().toLowerCase() !== 'очистить') {
+      document.getElementById('clear-err').textContent = 'Введите слово «очистить».';
+      return;
+    }
+    const status = target.dataset.clearYes;
+    guarded(async () => {
+      const result = await live.clearFolder(status);
+      closeModal();
+      await refresh();
+      showToast('Папка очищена', 'ok');
+      const undo = document.createElement('button');
+      undo.type = 'button';
+      undo.className = 'ghost';
+      undo.textContent = 'Отменить';
+      undo.onclick = () => guarded(async () => {
+        await live.restoreFolder(status, result.ids || []);
+        await refresh();
+        showToast('Папка возвращена', 'ok');
+      });
+      document.getElementById('toast-text').appendChild(document.createTextNode(' '));
+      document.getElementById('toast-text').appendChild(undo);
+    });
+  }
   if (target.id === 'g-wait') {
     event.preventDefault();
     const id = target.dataset.id;
@@ -510,6 +564,7 @@ document.body.addEventListener('click', (event) => {
     queueIndex = Number(target.dataset.queueIndex);
     renderQueue();
   }
+  if (target.dataset.clear) askSimpleClear(target.dataset.clear);
   if (target.id === 'sort-new' || target.id === 'sort-score') {
     simpleSortScore = target.id === 'sort-score';
     renderFolders();
