@@ -91,4 +91,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-        run: gh pr merge ${{ github.event.pull_request.number }} --squash --delete-branch
+        run: |
+          set -euo pipefail
+          number="${{ github.event.pull_request.number }}"
+          # Стековые PR GitHub сливает только асинхронным API. Обычный gh pr merge остаётся запасным.
+          if gh api --method PUT "repos/${GH_REPO}/pulls/${number}/merge-async" \
+            -H "X-GitHub-Api-Version: 2026-03-10" \
+            -f merge_method=squash \
+            -f merge_action=direct_merge; then
+            exit 0
+          fi
+          gh pr merge "$number" --squash --delete-branch
