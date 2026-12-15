@@ -54,6 +54,13 @@ jobs:
 
       - run: npm test
 
+      - name: gornilo
+        env:
+          DATABASE_URL: ""
+          GORNILO_TOKEN: ""
+          LLM_API_KEY: ""
+        run: npm test --prefix gornilo
+
       - name: healthz smoke
         run: |
           PORT=3000 node server.js > /tmp/server.log 2>&1 &

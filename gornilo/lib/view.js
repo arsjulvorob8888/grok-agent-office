@@ -1,0 +1,64 @@
+// Публичный вид состояния. Архив в ответ не входит.
+
+const VISIBLE = ['ready', 'puzzle', 'later', 'rework', 'slag'];
+const DECIDED = ['ready', 'puzzle', 'later', 'rework', 'archive'];
+
+function publicIdea(idea) {
+  return {
+    id: idea.id,
+    status: idea.status,
+    title: idea.title || '',
+    essence: idea.essence || '',
+    task: idea.task || '',
+    analysis: idea.analysis || '',
+    pros: idea.pros || '',
+    cons: idea.cons || '',
+    projects: idea.projects || '',
+    firstStep: idea.firstStep || '',
+    links: Array.isArray(idea.links) ? idea.links : [],
+    scores: idea.scores || null,
+    reason: idea.reason || '',
+    comment: idea.comment || '',
+    decision: idea.decision || '',
+    ladderId: idea.ladderId || '',
+    inputs: Array.isArray(idea.inputs) ? idea.inputs : [],
+    createdAt: idea.createdAt || null,
+    updatedAt: idea.updatedAt || null,
+  };
+}
+
+function presentState(state, extra) {
+  const ideas = Array.isArray(state.ideas) ? state.ideas : [];
+  const queue = ideas.filter((idea) => idea.status === 'queue').map(publicIdea);
+  const folders = {};
+  for (const status of VISIBLE) {
+    folders[status] = ideas.filter((idea) => idea.status === status).map(publicIdea);
+  }
+  const decided = ideas.filter((idea) => DECIDED.includes(idea.status)).length;
+  return {
+    ok: true,
+    storage: extra.storage,
+    note: extra.note,
+    llm: {
+      configured: Boolean(extra.llm && extra.llm.configured),
+      model: extra.llm && extra.llm.configured ? extra.llm.model : null,
+      message: extra.llm && extra.llm.configured ? '' : (extra.llm && extra.llm.message) || 'нет ключа нейросети',
+    },
+    cycle: {
+      running: Boolean(state.meta && state.meta.running),
+      lastAt: state.meta ? state.meta.lastAt : null,
+      ticks: state.meta ? state.meta.ticks : 0,
+      nextAt: extra.nextAt || null,
+      everyMs: extra.everyMs,
+      lastError: state.meta ? state.meta.lastError : null,
+    },
+    settings: state.settings,
+    queue,
+    folders,
+    progress: { decided, total: decided + queue.length },
+    events: Array.isArray(state.events) ? state.events.slice(-80) : [],
+    notes: Array.isArray(state.notes) ? state.notes : [],
+  };
+}
+
+module.exports = { presentState, publicIdea };

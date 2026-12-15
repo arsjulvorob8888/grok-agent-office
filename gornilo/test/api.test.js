@@ -1,7 +1,27 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const http = require('node:http');
+const http = require('http');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { createApp } = require('../server');
+const { createClient } = require('../public/live.js');
+
+function tmpFile() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gornilo-'));
+  return path.join(dir, 'state.json');
+}
+
+function fakeFetch() {
+  return {
+    ok: true,
+    status: 200,
+    headers: { get() { return ''; } },
+    async text() {
+      return '<rss><channel><item><title>Статья альфа</title><link>https://example.com/alpha</link><description>Коротко про альфу и карьеру</description></item></channel></rss>';
+    },
+  };
+}
 
 function listen(server) {
   return new Promise((resolve, reject) => {
@@ -10,14 +30,17 @@ function listen(server) {
   });
 }
 
-function request(port, method, pathname, body) {
+function request(port, method, pathname, body, token) {
   return new Promise((resolve, reject) => {
     const req = http.request({
       hostname: '127.0.0.1',
       port,
       method,
       path: pathname,
-      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      headers: {
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
     }, (res) => {
       const chunks = [];
       res.on('data', (chunk) => chunks.push(chunk));
@@ -29,135 +52,213 @@ function request(port, method, pathname, body) {
       });
     });
     req.on('error', reject);
-    if (body) req.end(body);
-    else req.end();
+    req.end(body ? JSON.stringify(body) : undefined);
   });
 }
 
 async function boot() {
-  const app = await createApp({ databaseUrl: '', tickMs: 60_000 }).start();
+  const app = await createApp({
+    databaseUrl: '',
+    dataFile: tmpFile(),
+    token: 'test-token',
+    replayDelay: 0,
+    cycleMs: 24 * 60 * 60 * 1000,
+    fetchImpl: async () => fakeFetch(),
+    llm: { configured: false, model: null, message: 'нет ключа нейросети' },
+  });
   const port = await listen(app.server);
   return { app, port };
 }
 
-test('корень отдаёт страницу Горнила', async () => {
-  const { app, port } = await boot();
-  try {
-    const res = await request(port, 'GET', '/');
-    assert.equal(res.status, 200);
-    assert.match(res.type, /text\/html/);
-    assert.match(res.raw, /Горнило/);
-  } finally {
-    await app.close();
-  }
-});
+function cycleBody(cycleId) {
+  const reason = 'Полная причина отказа: идея не даёт хозяину первого шага и повторяет уже виденное.';
+  return {
+    cycleId,
+    grains: [{ inputId: 'science', title: 'Зерно альфы', spark: 'искра из статьи', sourceUrls: ['https://example.com/alpha'] }],
+    crossings: [{ title: 'Карьерный ход из статьи', spark: 'связка науки и карьеры', ladderId: 'devops', parents: ['Зерно альфы'], sourceUrls: ['https://example.com/alpha'] }],
+    verdicts: [
+      { title: 'Карьерный ход из статьи', verdict: 'pass', scores: { novelty: 4, usefulness: 5, feasibility: 4, fit: 4, firstStep: 5 }, reason: 'Проходит: есть польза и ясный шаг.' },
+      { title: 'Пустая витрина для отказа', verdict: 'slag', scores: { novelty: 1, usefulness: 1, feasibility: 2, fit: 1, firstStep: 1 }, reason },
+    ],
+    editor: [{ title: 'Карьерный ход из статьи', before: 'связка науки и карьеры', after: 'Одна строка в резюме про разбор статьи.' }],
+    pitches: [{
+      title: 'Карьерный ход из статьи',
+      essence: 'Одна строка в резюме про разбор свежей статьи.',
+      task: 'DevOps-карьера и удалёнка',
+      analysis: 'Статья даёт конкретный повод для строки в резюме.',
+      pros: 'Можно сделать за вечер',
+      cons: 'Нужен один спокойный час',
+      projects: 'Поиск удалённой работы',
+      firstStep: 'Дописать одну строку в резюме.',
+      links: [
+        { title: 'Статья альфа', url: 'https://example.com/alpha' },
+        { title: 'Чужая', url: 'https://evil.example/secret' },
+      ],
+      ladderId: 'devops',
+      inputs: ['science'],
+    }],
+  };
+}
 
-test('health, пустой посев и состояние', async () => {
+test('страница, пульс и состояние без ключа', async () => {
   const { app, port } = await boot();
   try {
+    const page = await request(port, 'GET', '/');
+    assert.equal(page.status, 200);
+    assert.match(page.raw, /Запустить цикл/);
+    assert.match(page.raw, /live\.js/);
+    assert.match(page.raw, /✕/);
+    const theory = await request(port, 'GET', '/theory');
+    assert.equal(theory.status, 200);
+    assert.match(theory.raw, /Горнило/);
     const health = await request(port, 'GET', '/health');
-    assert.equal(health.status, 200);
     assert.equal(health.json.ok, true);
     assert.equal(typeof health.json.uptime, 'number');
     assert.equal(typeof health.json.startedAt, 'string');
     assert.equal(health.json.lastTick, null);
     assert.equal(health.json.ticks, 0);
     assert.equal(health.json.queue, 0);
-
-    const bad = await request(port, 'POST', '/api/seed', '{}');
-    assert.equal(bad.status, 400);
-
-    const seeded = await request(port, 'POST', '/api/seed', JSON.stringify({ text: '  солнечный парус  ' }));
-    assert.equal(seeded.status, 201);
-    assert.equal(seeded.json.item.stage, 'intake');
-    assert.equal(seeded.json.item.stageLabel, 'приём');
-    assert.equal(seeded.json.item.text, 'солнечный парус');
-
     const state = await request(port, 'GET', '/api/state');
-    assert.equal(state.status, 200);
-    assert.equal(state.json.storage, 'memory');
-    assert.match(state.json.note, /памяти/);
-    assert.equal(state.json.queue.length, 1);
-    assert.equal(state.json.stages.intake.length, 1);
-    assert.match(state.json.log.map((row) => row.message).join('\n'), /солнечный парус/);
-
-    const again = await request(port, 'GET', '/health');
-    assert.equal(again.json.queue, 1);
+    assert.equal(state.json.llm.configured, false);
+    assert.match(state.json.llm.message, /нет ключа нейросети/);
+    assert.equal(state.json.storage, 'file');
+    assert.match(state.json.note, /JSON-файл/);
+    assert.equal(JSON.stringify(state.json).includes('test-token'), false);
   } finally {
     await app.close();
   }
 });
 
-test('такт двигает идею и не падает без ключей', async () => {
-  const previous = {
-    CLOUDRU_API_KEY: process.env.CLOUDRU_API_KEY,
-    CLOUDRU_SECRET: process.env.CLOUDRU_SECRET,
-    GROK_WEBHOOK_URL: process.env.GROK_WEBHOOK_URL,
-    GROK_WEBHOOK_KEY: process.env.GROK_WEBHOOK_KEY,
-    CODEX_CLI_URL: process.env.CODEX_CLI_URL,
-  };
-  delete process.env.CLOUDRU_API_KEY;
-  delete process.env.CLOUDRU_SECRET;
-  delete process.env.GROK_WEBHOOK_URL;
-  delete process.env.GROK_WEBHOOK_KEY;
-  delete process.env.CODEX_CLI_URL;
-  const app = await createApp({ databaseUrl: '', tickMs: 60_000 }).start();
-  try {
-    const idle = await app.runtime.tick();
-    assert.equal(idle.kind, 'idle');
-    const port = await listen(app.server);
-    const seeded = await request(port, 'POST', '/api/seed', JSON.stringify({ text: 'парус' }));
-    assert.equal(seeded.status, 201);
-
-    const order = ['sub-ideas', 'synthesis', 'filter', 'ready'];
-    for (const stage of order) {
-      const result = await app.runtime.tick();
-      assert.equal(result.kind, 'move');
-      assert.equal(result.item.stage, stage);
-    }
-    const state = await request(port, 'GET', '/api/state');
-    assert.equal(state.json.queue.length, 0);
-    assert.equal(state.json.stages.ready.length, 1);
-    assert.equal(state.json.providers.every((row) => row.configured === false), true);
-    const joined = state.json.log.map((row) => row.message).join('\n');
-    assert.match(joined, /ключ не задан/);
-    assert.match(joined, /приём → подидеи/);
-    assert.match(joined, /синтез/);
-    assert.match(joined, /отсев/);
-    assert.doesNotMatch(joined, /postgres:\/\//);
-  } finally {
-    for (const [key, value] of Object.entries(previous)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-    await app.close();
-  }
-});
-
-test('ключ не попадает в ответ, факт наличия виден', async () => {
-  process.env.CLOUDRU_API_KEY = 'super-secret-gornilo';
+test('запись без ключа закрыта, с ключом открыта', async () => {
   const { app, port } = await boot();
   try {
+    const denied = await request(port, 'POST', '/api/notes', { text: 'заметка' });
+    assert.equal(denied.status, 401);
+    const note = await request(port, 'POST', '/api/notes', { text: 'заметка про резюме' }, 'test-token');
+    assert.equal(note.status, 201);
     const state = await request(port, 'GET', '/api/state');
-    assert.equal(state.raw.includes('super-secret-gornilo'), false);
-    const cloudru = state.json.providers.find((row) => row.id === 'cloudru');
-    assert.equal(cloudru.configured, true);
-    const grok = state.json.providers.find((row) => row.id === 'grok');
-    assert.equal(grok.configured, false);
+    assert.equal(state.json.notes[0].text, 'заметка про резюме');
+    const settings = (await request(port, 'GET', '/api/settings')).json.settings;
+    settings.diversity = 'incompatible';
+    settings.inputs.find((item) => item.id === 'networks').enabled = false;
+    const saved = await request(port, 'PUT', '/api/settings', { settings }, 'test-token');
+    assert.equal(saved.status, 200);
+    assert.equal(saved.json.settings.diversity, 'incompatible');
+    assert.equal(saved.json.settings.inputs.find((item) => item.id === 'networks').enabled, false);
   } finally {
-    delete process.env.CLOUDRU_API_KEY;
     await app.close();
   }
 });
 
-test('битая база не роняет открытие хранилища', async () => {
-  const { openStore } = require('../lib/store');
-  const store = await openStore({ databaseUrl: 'postgres://u:p@127.0.0.1:1/none' });
+test('внешний мозг: пакет, очередь, шлак, повтор и архив', async () => {
+  const { app, port } = await boot();
   try {
-    assert.equal(store.mode, 'memory');
-    assert.match(store.note, /база не ответила|pg не установлен/);
+    const hidden = await request(port, 'GET', '/api/brain/next');
+    assert.equal(hidden.status, 401);
+    const pack = await request(port, 'GET', '/api/brain/next', null, 'test-token');
+    assert.equal(pack.status, 200);
+    assert.equal(pack.json.mode, 'external');
+    assert.ok(pack.json.ladder.some((item) => item.title.includes('Мосбиржа')));
+    const science = pack.json.inputs.find((item) => item.id === 'science');
+    assert.ok(science.items.some((item) => item.url === 'https://example.com/alpha'));
+    assert.ok(Array.isArray(pack.json.knownTitles));
+    assert.equal(typeof pack.json.tasteText, 'string');
+
+    const empty = await request(port, 'POST', '/api/brain/result', {}, 'test-token');
+    assert.equal(empty.status, 400);
+
+    const result = await request(port, 'POST', '/api/brain/result', cycleBody(pack.json.cycleId), 'test-token');
+    assert.equal(result.status, 200);
+    assert.equal(result.json.queued, 1);
+    assert.equal(result.json.slag, 1);
+    const state = await request(port, 'GET', '/api/state');
+    assert.equal(state.json.queue.length, 1);
+    assert.equal(state.json.queue[0].links.length, 1);
+    assert.equal(state.json.queue[0].links[0].url, 'https://example.com/alpha');
+    assert.match(state.json.folders.slag[0].reason, /первого шага/);
+    assert.equal(state.json.folders.archive, undefined);
+    assert.match(state.json.events.map((event) => event.message).join('\n'), /Шлак/);
+    assert.match(state.json.events.map((event) => event.message).join('\n'), /Редактор/);
+
+    const again = await request(port, 'POST', '/api/brain/result', cycleBody(pack.json.cycleId), 'test-token');
+    assert.equal(again.status, 409);
+
+    const second = await request(port, 'GET', '/api/brain/next', null, 'test-token');
+    const duplicate = await request(port, 'POST', '/api/brain/result', cycleBody(second.json.cycleId), 'test-token');
+    assert.equal(duplicate.json.queued, 0);
+    assert.ok(duplicate.json.dropped >= 1);
+
+    const id = state.json.queue[0].id;
+    const decision = await request(port, 'POST', '/api/decisions', { id, decision: 'archive', comment: 'не надо' }, 'test-token');
+    assert.equal(decision.status, 200);
+    const after = await request(port, 'GET', '/api/state');
+    assert.equal(after.json.queue.length, 0);
+    assert.equal(JSON.stringify(after.json.folders).includes('Карьерный ход из статьи'), false);
+    const third = await request(port, 'GET', '/api/brain/next', null, 'test-token');
+    assert.ok(third.json.knownTitles.includes('Карьерный ход из статьи'));
+    assert.equal(third.json.taste.some((row) => row.decision === 'Отказ'), true);
+  } finally {
+    await app.close();
+  }
+});
+
+test('внутренний адрес не запрашивается, цикл без ключа не падает', async () => {
+  let calls = 0;
+  const app = await createApp({
+    databaseUrl: '',
+    dataFile: tmpFile(),
+    token: 'test-token',
+    replayDelay: 0,
+    fetchImpl: async () => { calls += 1; return fakeFetch(); },
+    llm: { configured: false, model: null, message: 'нет ключа нейросети' },
+  });
+  const port = await listen(app.server);
+  try {
+    const settings = (await request(port, 'GET', '/api/settings')).json.settings;
+    for (const input of settings.inputs) {
+      input.enabled = input.id === 'science';
+      if (input.id === 'science') input.sources = [{ title: 'локальный', url: 'http://127.0.0.1/secret' }];
+    }
+    const saved = await request(port, 'PUT', '/api/settings', { settings }, 'test-token');
+    assert.equal(saved.status, 200);
+    const pack = await request(port, 'GET', '/api/brain/next', null, 'test-token');
+    assert.equal(calls, 0);
+    assert.equal(pack.json.inputs[0].items.length, 0);
+    assert.match(pack.json.inputs[0].errors.join(' '), /не публичный/);
+    const cycle = await request(port, 'POST', '/api/cycle', {}, 'test-token');
+    assert.equal(cycle.status, 200);
+    assert.equal(cycle.json.missingKey, true);
+    assert.match(cycle.json.message, /нет ключа нейросети/);
+  } finally {
+    await app.close();
+  }
+});
+
+test('битая база не роняет сервис', async () => {
+  const { openStore } = require('../lib/store');
+  const store = await openStore({
+    databaseUrl: 'postgres://u:p@127.0.0.1:1/none',
+    dataFile: tmpFile(),
+  });
+  try {
+    assert.equal(store.mode, 'file');
+    assert.match(store.note, /база не ответила/);
     assert.equal(store.note.includes('postgres://u:p'), false);
   } finally {
     await store.close();
   }
+});
+
+test('клиент live.js кладёт ключ в Bearer', async () => {
+  const calls = [];
+  const client = createClient({
+    storage: { getItem() { return ''; }, setItem() {} },
+    fetch: async (url, opts) => {
+      calls.push({ url, opts });
+      return { ok: true, async json() { return { ok: true }; } };
+    },
+  });
+  await client.checkToken('secret-token');
+  assert.equal(calls[0].opts.headers.Authorization, 'Bearer secret-token');
+  assert.equal(client.contract, 'gornilo-live-1');
 });
