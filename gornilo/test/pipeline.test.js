@@ -7,11 +7,28 @@ const { openStore } = require('../lib/store');
 const { runCycle } = require('../lib/pipeline');
 const { isNearDuplicate } = require('../lib/novelty');
 const { parseFeed, parseMoex, isPublicHttp } = require('../lib/feeds');
+const { nextRunAt, formatMskHour, parseBrainSchedule } = require('../lib/schedule');
 
 function tmpFile() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gornilo-'));
   return path.join(dir, 'state.json');
 }
+
+test('ближайший запуск внешнего мозга — нечётные часы 9–23 МСК', () => {
+  assert.deepEqual(parseBrainSchedule(''), [9, 11, 13, 15, 17, 19, 21, 23]);
+  assert.deepEqual(parseBrainSchedule('11, 9, 11'), [9, 11]);
+  const at1544 = nextRunAt(new Date('2026-12-15T12:44:00Z'));
+  assert.equal(at1544.toISOString(), '2026-12-15T14:00:00.000Z');
+  assert.equal(formatMskHour(at1544), '17:00');
+  const after23 = nextRunAt(new Date('2026-12-15T20:30:00Z'));
+  assert.equal(after23.toISOString(), '2026-12-16T06:00:00.000Z');
+  assert.equal(formatMskHour(after23), '09:00');
+  const morning = nextRunAt(new Date('2026-12-15T05:00:00Z'));
+  assert.equal(formatMskHour(morning), '09:00');
+  const exact = nextRunAt(new Date('2026-12-15T08:00:00.000Z'));
+  assert.equal(exact.toISOString(), '2026-12-15T08:00:00.000Z');
+  assert.equal(formatMskHour(exact), '11:00');
+});
 
 test('новизна ловит близкий повтор и пропускает другую тему', () => {
   const existing = [{ title: 'Карьерный ход из статьи', essence: 'Одна строка в резюме про разбор свежей статьи' }];

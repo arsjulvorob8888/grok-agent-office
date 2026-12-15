@@ -141,6 +141,10 @@ async function buildPackage({ store, fetchImpl }) {
   const uniqueUrls = [...new Set(urls)].slice(0, 200);
   await store.update((draft) => {
     draft.meta.brain = { cycleId, at: new Date().toISOString(), urls: uniqueUrls };
+    draft.meta.requestedAt = null;
+    draft.meta.thinking = false;
+    draft.meta.lastWebhookAt = null;
+    draft.meta.lastBrainAt = new Date().toISOString();
   });
   return {
     ok: true,
@@ -273,6 +277,10 @@ async function applyResult({ store, body, emit, delayMs = 0 }) {
     draft.meta.lastAt = now;
     draft.meta.lastError = null;
     draft.meta.running = false;
+    draft.meta.requestedAt = null;
+    draft.meta.thinking = false;
+    draft.meta.lastWebhookAt = null;
+    draft.meta.lastBrainAt = now;
     delete draft.meta.brain;
   });
 

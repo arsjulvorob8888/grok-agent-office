@@ -11,6 +11,8 @@ const { presentState } = require('./lib/view');
 const { createLlm, llmStatus, maxCalls } = require('./lib/llm');
 const { runCycle } = require('./lib/pipeline');
 const { buildPackage, applyResult, DECISION_LABEL, HttpError } = require('./lib/brain');
+const { brainHours, nextRunAt, formatMskHour, acceptanceMessage, alreadyMessage, thinkingMessage } = require('./lib/schedule');
+const { webhookConfig, postWebhook, DEBOUNCE_MS } = require('./lib/webhook');
 
 const DEFAULT_PORT = 8787;
 const CYCLE_MS_DEFAULT = 45 * 60 * 1000;
@@ -67,15 +69,22 @@ function sameSecret(left, right) {
   return crypto.timingSafeEqual(a, b);
 }
 
-function presented(store, llm, everyMs) {
+function presented(store, llm, everyMs, hours, brainWebhook) {
   const state = store.read();
   const last = state.meta.lastAt ? Date.parse(state.meta.lastAt) : Date.now();
+  const requestedAt = state.meta && state.meta.requestedAt;
+  const next = requestedAt ? nextRunAt(new Date(), hours) : null;
+  const lastBrain = state.meta && state.meta.lastBrainAt ? Date.parse(state.meta.lastBrainAt) : 0;
   return presentState(state, {
     storage: store.mode,
     note: store.note,
     llm,
     everyMs,
     nextAt: new Date(last + everyMs).toISOString(),
+    nextRunAt: next ? next.toISOString() : null,
+    nextRunLabel: next ? formatMskHour(next) : null,
+    brainRecent: lastBrain > 0 && Date.now() - lastBrain < 3 * 60 * 60 * 1000,
+    brainWebhook: Boolean(brainWebhook),
   });
 }
 
@@ -92,6 +101,8 @@ async function createApp(options = {}) {
   const calls = options.maxCalls || maxCalls(env);
   const replayDelay = options.replayDelay !== undefined ? options.replayDelay : 180;
   const token = options.token !== undefined ? options.token : (env.GORNILO_TOKEN || '');
+  const hours = options.brainHours || brainHours(env);
+  const hook = webhookConfig(env, options);
   const root = path.join(__dirname, 'public');
   const indexHtml = options.indexHtml || fs.readFileSync(path.join(root, 'index.html'));
   const theoryHtml = fs.existsSync(path.join(root, 'theory.html'))
@@ -153,11 +164,55 @@ async function createApp(options = {}) {
     authFails = 0;
   }
 
-  async function runInternal() {
-    if (!llm.configured) {
-      await emit({ type: 'llm', message: 'Нет ключа нейросети. Цикл делает внешний мозг: GET /api/brain/next.' });
-      return { ok: true, missingKey: true, message: 'нет ключа нейросети' };
+  async function requestExternalCycle() {
+    const next = nextRunAt(new Date(), hours);
+    let requestedAt = '';
+    let already = false;
+    let shouldPing = false;
+    await store.update((draft) => {
+      if (draft.meta.requestedAt) {
+        already = true;
+        requestedAt = draft.meta.requestedAt;
+      } else {
+        requestedAt = new Date().toISOString();
+        draft.meta.requestedAt = requestedAt;
+      }
+      const last = draft.meta.lastWebhookAt ? Date.parse(draft.meta.lastWebhookAt) : 0;
+      if (hook.configured && Date.now() - last >= DEBOUNCE_MS) {
+        draft.meta.lastWebhookAt = new Date().toISOString();
+        shouldPing = true;
+      }
+    });
+    if (!already) await emit({ type: 'request', message: 'Хозяин запросил цикл' });
+    let woke = false;
+    if (shouldPing) {
+      const queue = store.read().ideas.filter((idea) => idea.status === 'queue').length;
+      woke = await postWebhook({
+        url: hook.url,
+        secret: hook.secret,
+        body: { event: 'gornilo.cycle_requested', requestedAt, queue },
+        fetchImpl: options.webhookFetch || options.fetchImpl,
+      });
+      if (woke) await store.update((draft) => { draft.meta.thinking = true; });
+      else console.log('Вебхук мозга не ответил.');
     }
+    const base = {
+      ok: true,
+      missingKey: true,
+      already,
+      requested: true,
+      requestedAt,
+      nextRunAt: next.toISOString(),
+      thinking: Boolean(store.read().meta.thinking),
+      woke,
+    };
+    if (woke) return { ...base, message: thinkingMessage(requestedAt) };
+    if (already) return { ...base, message: alreadyMessage(requestedAt) };
+    return { ...base, message: acceptanceMessage(requestedAt, next) };
+  }
+
+  async function runInternal() {
+    if (!llm.configured) return requestExternalCycle();
     return exclusive(() => runCycle({
       store,
       llm,
@@ -184,7 +239,7 @@ async function createApp(options = {}) {
         return;
       }
       if (req.method === 'GET' && pathname === '/health') {
-        const view = presented(store, llm, everyMs);
+        const view = presented(store, llm, everyMs, hours, hook.configured);
         sendJson(res, 200, {
           ok: true,
           uptime: Math.floor((Date.now() - startedMs) / 1000),
@@ -196,7 +251,7 @@ async function createApp(options = {}) {
         return;
       }
       if (req.method === 'GET' && pathname === '/api/state') {
-        sendJson(res, 200, presented(store, llm, everyMs));
+        sendJson(res, 200, presented(store, llm, everyMs, hours, hook.configured));
         return;
       }
       if (req.method === 'GET' && pathname === '/api/settings') {
