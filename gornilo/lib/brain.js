@@ -530,13 +530,17 @@ function pushCorrection(draft, row) {
 }
 
 function rememberCorrection(draft, idea, to, why) {
-  if (!idea || idea.decidedBy !== 'brain' || idea.status === to) return null;
+  if (!idea || idea.status === to) return null;
+  const note = clipText(why, 200);
+  const fromBrain = idea.decidedBy === 'brain';
+  const firstNote = idea.decidedBy !== 'owner' && note;
+  if (!fromBrain && !firstNote) return null;
   const row = {
     pitchId: idea.id,
     title: idea.title || '',
     from: idea.status,
     to,
-    comment: clipText(why, 200),
+    comment: note,
     at: new Date().toISOString(),
   };
   pushCorrection(draft, row);
