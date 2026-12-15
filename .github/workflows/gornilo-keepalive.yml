@@ -1,5 +1,6 @@
 # Сторож Горнила. Будит бесплатный Render, который засыпает через 15 минут без запросов.
-# Расписание живёт только на ветке по умолчанию. Если GORNILO_URL пуст — шаг тихо пропускается.
+# Расписание живёт только на ветке по умолчанию.
+# Если переменная репозитория GORNILO_URL пуста, берётся https://gornilo.onrender.com.
 
 name: gornilo-keepalive
 
@@ -25,8 +26,10 @@ jobs:
         run: |
           set -u
           if [ -z "${GORNILO_URL}" ]; then
-            echo "Переменная репозитория GORNILO_URL пуста. Сторож ничего не дергает и завершается спокойно."
-            exit 0
+            echo "Переменная репозитория GORNILO_URL пуста. Беру адрес по умолчанию: https://gornilo.onrender.com."
+            GORNILO_URL="https://gornilo.onrender.com"
+          else
+            echo "Беру адрес из переменной репозитория GORNILO_URL."
           fi
           case "${GORNILO_URL}" in
             http://*|https://*) ;;
