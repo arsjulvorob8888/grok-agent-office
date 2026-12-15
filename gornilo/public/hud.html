@@ -451,7 +451,7 @@ details.acc>.accb>.panel:first-child,details.acc>.accb>h3:first-child{margin-top
 
 @media (max-width:900px){.gx-trbar{left:6px;right:6px;transform:none;max-width:none;top:6px}#card{background:#0b1224!important;backdrop-filter:none}}
 
-@media (min-width:901px){.gx-top{flex-wrap:nowrap}.gx-title{white-space:normal}.gx-title em{display:table;margin:4px 0 0}.gx-top>:first-child{flex:0 1 auto;min-width:0}.gx-big{flex:0 0 auto}.gx-kpis{flex:0 1 auto;min-width:0}.gx-main{height:580px;min-height:0}.gx-stage{height:580px}.gx-main>#pult,.gx-main>#card{height:580px;overflow:auto}}
+@media (min-width:901px){.gx-top{flex-wrap:wrap;align-items:flex-start;align-content:flex-start}.gx-title{white-space:nowrap}.gx-title em{display:inline-block;margin:0 0 0 8px}.gx-top>:first-child{flex:1 1 280px;min-width:min(100%,260px)}.gx-mode{max-width:none}.gx-big{flex:1 1 340px}.gx-kpis{flex:1 1 100%;width:auto;min-width:0;margin-left:0}.gx-main{height:580px;min-height:0}.gx-stage{height:580px}.gx-main>#pult,.gx-main>#card{height:580px;overflow:auto}}
 
 /* раунд 5 */
 .gx-crit{position:absolute;z-index:3;background:rgba(17,8,12,.93);border:1px solid rgba(229,50,45,.55);border-radius:4px;font:12px/1.45 Inter,Arial,sans-serif;color:#e8d6d6;max-width:160px;pointer-events:auto}
@@ -1179,7 +1179,7 @@ details.acc>.accb>.panel:first-child,details.acc>.accb>h3:first-child{margin-top
 <div class="tagrow"><span class="tag">229 ИСТОЧНИКОВ</span><span class="tag">8 ЯЗЫКОВ</span><span class="tag">8 СЛОЁВ</span><span class="tag a">14 ВОПРОСОВ К ВАМ</span><span class="tag">НАВЕДИТЕ ИЛИ НАЖМИТЕ НА БЛОК СХЕМЫ</span></div>
 <a class="cta" href="#voprosy">Ответить на вопросы →</a></header><nav class="topnav" aria-label="Разделы"><a href="#potok">Поток</a><a href="#fokus">Фокус</a><a href="#sbros">Вечерний сброс</a><a href="#neiro">Нейросети 24/7</a><a href="#shema">Схема</a><a href="#obratno">От обратного</a><a href="#vid">Концепции</a><a href="#nauka">Наука</a><a href="#voprosy">Вопросы</a><span class="sp"></span><button type="button" id="acc-open">Раскрыть все разделы</button><button type="button" id="acc-close">Свернуть</button></nav>
 <section id="potok"><h2>Плавильня · живой поток идей<small>ГЛАВНЫЙ ЭКРАН ГОРНИЛА · ЖИВЫЕ ДАННЫЕ · НАЖМИТЕ НА ЛЮБУЮ ЧАСТИЦУ</small></h2>
-<p class="hint">Живые идеи с сервера. Слева пульт «Фокус» и «Вечерний сброс», в центре поток «Входы → Дробление → Синтез → Отсев → Папки», справа карточка выбранной идеи. Папки нажимаются: внутри список настоящих идей. Цвет частицы — её источник. Между циклами поток повторяет последний настоящий цикл.</p>
+<p class="hint">Живые идеи с сервера. Слева пульт «Фокус» и «Вечерний сброс», в центре поток «Входы → Дробление → Синтез → Отсев → Папки», справа карточка выбранной идеи. Папки нажимаются: внутри список настоящих идей. Цвет частицы — её источник. Пока Горнило выключено, сцена стоит. Включённое показывает живой поток.</p>
 <div class="gx" id="gx">
  <div class="gx-top">
   <div><div class="gx-title">ГОРНИЛО <span>·</span> ПЛАВИЛЬНЯ<em class="ex">ЖИВОЙ ПОТОК</em></div><span class="gx-mode" id="gx-mode">ФОКУС: все проекты · поток поровну</span></div>
@@ -2244,8 +2244,8 @@ $('b-tour').onclick=tour;
 // ===== Легенда =====
 $('leg').innerHTML='<div class="gx-flow" id="gx-flow"></div><details><summary><b>Легенда ▸</b></summary><div class="lg2"><span><b style="color:#C6FF3D">↺ кольцо</b> — готовые, пазлы и отложенные снова идут на вход как источник «Из папок» и скрещиваются с новым сырьём; ⬆ v2/v3 — улучшенный проект</span><span><b style="color:#ff8a84">отсев</b> — критерии А–Д, в том числе «новизна vs папки» (похожесть ≥80% без преимущества — дубль) и «проверка улучшения»</span>'+SRC.map(function(s){return '<span><i style="background:'+s.c+'"></i>'+s.n+'</span>'}).join('')+'<span class="sh">● ◆ ⬢ ■ ★</span><span>зерно · подидея · гибрид · кандидат · готовая</span><span>размер — V</span><span>вспышка кольцом — свежая</span><span>4 дуги — новизна · польза · выполнимость · связь</span><span><i style="background:#F2B84B"></i>янтарный ореол — в фокусе</span><span><i style="background:#6B7280;border-radius:1px"></i>серый квадрат — отсеяно</span></div></details>';
 // ===== Цикл =====
-var last=performance.now(),acc=0,twT=0;
-function loop(now){var dt=Math.max(0,Math.min(.05,(now-last)/1000));last=now;if(!paused&&viewIdx<0){var n=speed*speedBoost;for(var s=0;s<n;s++)step(dt)}
+var last=performance.now(),acc=0,twT=0,idleDrawn=false;
+function loop(now){var dt=Math.max(0,Math.min(.05,(now-last)/1000));last=now;if(window.GorniloLiveMode&&window.GorniloScenePaused){if(!idleDrawn){draw();idleDrawn=true}requestAnimationFrame(loop);return}idleDrawn=false;if(!paused&&viewIdx<0){var n=speed*speedBoost;for(var s=0;s<n;s++)step(dt)}
  if(follow&&sel&&!sel.dead){}
  draw();twT=(twT||0)+dt;if(twT>.06){twT=0;twTick()}acc+=dt;if(acc>.5){acc=0;kpi();upd();logTick()}requestAnimationFrame(loop)}
 function init(){layout();loadProb();renderProb();renderPult();

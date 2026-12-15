@@ -55,7 +55,7 @@
     if (!toast) {
       toast = document.createElement('div');
       toast.id = 'live-toast';
-      toast.style.cssText = 'position:fixed;left:50%;top:72px;transform:translateX(-50%);z-index:90;width:min(680px,calc(100% - 32px));background:#102226;color:#e7fff9;border:1px solid #3ee6d8;border-radius:4px;padding:16px 44px 16px 16px;cursor:pointer;box-shadow:0 12px 40px rgba(0,0,0,.45)';
+      toast.style.cssText = 'position:fixed;left:50%;top:72px;transform:translateX(-50%);z-index:11000;width:min(680px,calc(100% - 32px));background:#102226;color:#e7fff9;border:1px solid #3ee6d8;border-radius:4px;padding:16px 44px 16px 16px;cursor:pointer;box-shadow:0 12px 40px rgba(0,0,0,.45)';
       toast.innerHTML = '<button type="button" data-live-x aria-label="Закрыть" style="position:absolute;top:8px;right:8px;background:transparent;color:#ffb547;border:1px solid rgba(255,181,71,.5);width:32px;height:32px">✕</button><p id="live-toast-text" style="margin:0"></p>';
       document.body.appendChild(toast);
       toast.addEventListener('click', (event) => {
@@ -437,13 +437,47 @@
     if (why) why.hidden = idea.decidedBy !== 'brain';
   }
 
+  function gorniloOn() {
+    return Boolean(state && state.settings && state.settings.enabled);
+  }
+
+  function applyScene() {
+    const on = gorniloOn();
+    window.GorniloScenePaused = !on;
+    document.body.classList.toggle('gornilo-idle', !on);
+    const stage = $('stage');
+    let veil = $('g-idle');
+    if (!on) {
+      stopReplay(true);
+      const replay = $('live-replay');
+      if (replay) replay.hidden = true;
+      const plaque = $('live-plaque');
+      if (plaque) plaque.hidden = true;
+      if (!veil && stage) {
+        veil = document.createElement('div');
+        veil.id = 'g-idle';
+        veil.innerHTML = '<div class="g-breath" aria-hidden="true"></div><p>Горнило выключено · режим ожидания</p><button type="button" id="g-idle-on">Включить</button>';
+        stage.appendChild(veil);
+        const button = $('g-idle-on');
+        if (button) button.onclick = () => {
+          if (!state) return;
+          const settings = structuredClone(state.settings || {});
+          settings.enabled = true;
+          live.saveSettings(settings).then(refresh).catch((error) => showToast(`Ошибка. ${error.message}`, 'bad'));
+        };
+      }
+      if (veil) veil.hidden = false;
+    } else if (veil) veil.hidden = true;
+  }
+
   function paintChrome() {
     const badge = document.querySelector('.gx-title .ex');
     if (badge) badge.textContent = 'ЖИВОЙ ПОТОК';
     paintQuestions();
     paintLink();
     const replay = $('live-replay');
-    if (replay) replay.hidden = !replaying;
+    if (replay) replay.hidden = !replaying || !gorniloOn();
+    applyScene();
   }
 
   function paint() {
@@ -553,15 +587,19 @@
       ['later', 'Отложено'],
       ['rework', 'НА ДОРАБОТКУ'],
       ['slag', 'Шлак'],
-    ].map(([id, label]) => `<button type="button" data-move="${id}">${label}</button>`).join('');
+    ].map(([id, label]) => {
+      const on = idea.status === id;
+      return `<button type="button" data-move="${id}" aria-pressed="${on ? 'true' : 'false'}" style="${on ? 'background:#145c45;color:#d8ffe8;border:2px solid #ffd98a' : ''}">${label}</button>`;
+    }).join('');
     const improves = improvesLine(idea);
     return `<p>${esc(STATUS_LABEL[idea.status] || idea.status)}${mark ? ` · ${mark}` : ''}${improves ? ` · улучшает: ${esc(improves)}` : ''}${idea.missing ? ` · не хватает: ${esc(idea.missing)}` : ''}</p>
       ${fields}
       <label style="display:block;margin-top:8px">Ссылки, по одной в строке<textarea data-field="links" style="width:100%;min-height:52px;background:#0d1a1e;color:#eaf7f8;border:1px solid rgba(62,230,216,.35);padding:8px">${esc(links)}</textarea></label>
       <label style="display:block;margin-top:8px">Комментарий<textarea data-field="comment" style="width:100%;min-height:52px;background:#0d1a1e;color:#eaf7f8;border:1px solid rgba(62,230,216,.35);padding:8px">${esc(idea.comment || '')}</textarea></label>
       ${idea.decidedBy === 'brain' ? '<label style="display:block;margin-top:8px">почему?<input data-why placeholder="можно пропустить" style="width:100%;background:#0d1a1e;color:#eaf7f8;border:1px solid rgba(62,230,216,.35);padding:8px"></label>' : ''}
+      <p id="g-work-msg" style="min-height:1.2em;font-weight:700"></p>
       <p><button type="button" data-save="${esc(idea.id)}">Сохранить</button></p>
-      <div style="display:flex;flex-wrap:wrap;gap:6px">${moves}</div>`;
+      <div style="display:flex;flex-wrap:wrap;gap:6px;position:relative;z-index:3">${moves}</div>`;
   }
 
   function formBody(root) {
@@ -575,27 +613,80 @@
     return body;
   }
 
+  const MOVE_NAME = {
+    queue: 'Ждут решения',
+    ready: 'ГОТОВЫЕ',
+    puzzle: 'ПАЗЛЫ',
+    later: 'ОТЛОЖЕНО',
+    rework: 'НА ДОРАБОТКУ',
+    slag: 'ШЛАК',
+  };
+
+  function workMessage(root, text, bad) {
+    const node = root && root.querySelector('#g-work-msg');
+    if (!node) return;
+    node.textContent = text;
+    node.style.color = bad ? '#ff6b5e' : '#138a4c';
+  }
+
+  function ownerHint(error) {
+    if (error && (error.status === 401 || error.status === 503)) return 'Введи ключ хозяина — кнопка Ключ вверху';
+    return (error && error.message) || 'Не вышло.';
+  }
+
   async function saveWork(id, root) {
-    const body = formBody(root);
-    await live.patchPitch(id, body);
-    showToast('Принято. Правка сохранена', 'ok');
-    await refresh();
+    const button = root.querySelector('[data-save]');
+    if (button) button.disabled = true;
+    try {
+      await live.patchPitch(id, formBody(root));
+      workMessage(root, 'Сохранено', false);
+      showToast('Сохранено', 'ok');
+      await refresh();
+    } catch (error) {
+      workMessage(root, ownerHint(error), true);
+    } finally {
+      if (button) button.disabled = false;
+    }
   }
 
   async function moveWork(id, decision, root) {
-    const comment = (root.querySelector('[data-field="comment"]') || {}).value || '';
+    const button = root.querySelector(`[data-move="${decision}"]`);
+    if (button) button.disabled = true;
+    let comment = (root.querySelector('[data-field="comment"]') || {}).value || '';
     const why = (root.querySelector('[data-why]') || {}).value || '';
     if ((decision === 'rework' || decision === 'slag') && !comment.trim()) {
-      showToast('Ошибка. Напиши, зачем переделка или шлак.', 'bad');
-      return;
+      comment = decision === 'slag' ? 'в шлак' : 'на доработку';
     }
-    await live.decide(id, decision, comment, why);
-    showToast('Принято. Идея перенесена', 'ok');
-    await refresh();
-    const idea = allIdeas().find((item) => item.id === id);
-    if (idea) {
-      window.GorniloLiveIdea = idea;
-      openLivePitch();
+    const before = allIdeas().find((item) => item.id === id);
+    const from = before ? before.status : 'queue';
+    try {
+      await live.decide(id, decision, comment, why);
+      const name = MOVE_NAME[decision] || decision;
+      showUndo(`Перенесено в ${name} ·`, async () => {
+        const back = (from === 'slag' || from === 'rework') ? ((before && (before.reason || before.comment)) || 'возврат') : '';
+        await live.decide(id, from, back, '');
+        await refresh();
+        const backIdea = allIdeas().find((item) => item.id === id);
+        if (backIdea) {
+          window.GorniloLiveIdea = backIdea;
+          openLivePitch();
+        }
+        showToast('Возвращено на место', 'ok');
+      });
+      await refresh();
+      const here = browseIds.indexOf(id);
+      const nextId = browseIds.length > 1 ? browseIds[(here < 0 ? 0 : here + 1) % browseIds.length] : '';
+      const next = nextId && nextId !== id ? allIdeas().find((item) => item.id === nextId) : null;
+      const shown = next || allIdeas().find((item) => item.id === id);
+      if (shown) {
+        selectedId = shown.id;
+        window.GorniloLiveIdea = shown;
+        paintCard();
+        openLivePitch();
+      }
+    } catch (error) {
+      if (button) button.disabled = false;
+      workMessage(root, ownerHint(error), true);
     }
   }
 
@@ -613,9 +704,9 @@
 
   function bindWork(root) {
     const save = root.querySelector('[data-save]');
-    if (save) save.onclick = () => saveWork(save.getAttribute('data-save'), root).catch((error) => showToast(`Ошибка. ${error.message}`, 'bad'));
+    if (save) save.onclick = () => saveWork(save.getAttribute('data-save'), root);
     root.querySelectorAll('[data-move]').forEach((button) => {
-      button.onclick = () => moveWork(save ? save.getAttribute('data-save') : '', button.getAttribute('data-move'), root).catch((error) => showToast(`Ошибка. ${error.message}`, 'bad'));
+      button.onclick = () => moveWork(save ? save.getAttribute('data-save') : '', button.getAttribute('data-move'), root);
     });
   }
 
@@ -1002,6 +1093,10 @@
   }
 
   function startReplay() {
+    if (!gorniloOn()) {
+      stopReplay(true);
+      return;
+    }
     if (!script.length) {
       replaying = false;
       paintChrome();
@@ -1014,14 +1109,15 @@
     replayTimer = setInterval(stepReplay, 2600);
   }
 
-  function stopReplay() {
+  function stopReplay(silent) {
     replaying = false;
     clearInterval(replayTimer);
     replayTimer = null;
-    paintChrome();
+    if (!silent) paintChrome();
   }
 
   function noteLiveEvent(event) {
+    if (!gorniloOn()) return;
     stopReplay();
     actorsFromEvent(event).forEach((actor) => spawn(actor, event));
     clearTimeout(quietTimer);
@@ -1032,7 +1128,8 @@
     state = await live.state();
     paint();
     buildScript();
-    if (!replayTimer && !quietTimer) startReplay();
+    if (!gorniloOn()) stopReplay(true);
+    else if (!replayTimer && !quietTimer) startReplay();
   }
 
   async function onRun() {
@@ -1059,7 +1156,7 @@
     if (!$('g-fold-style')) {
       const style = document.createElement('style');
       style.id = 'g-fold-style';
-      style.textContent = 'body.gornilo-live .gx-fold .fn{letter-spacing:.02em;white-space:normal;line-height:1.2}body.gornilo-live .gx-fold .fs,body.gornilo-live .gx-fold .fl{display:none}body.gornilo-live .gx-fold .ft{display:block;width:100%;margin-top:3px;padding:0;background:transparent;border:0;color:#d5e6ea;font:12px/1.3 "Segoe UI",sans-serif;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.gx-dlg .g-hint{margin:0 0 8px;color:#8aa0bf;font-size:13px}.gx-dlg .g-sort{display:flex;gap:6px;margin:6px 0}.gx-dlg .g-sort button{background:transparent;color:#d5e6ea;border:1px solid rgba(80,220,210,.35)}.gx-dlg .g-sort button.on{background:#145c45;color:#d8ffe8;border-color:#4be39a}.gx-dlg .g-card{display:flex;gap:10px;width:100%;text-align:left;cursor:pointer;background:rgba(8,16,28,.72);border:1px solid rgba(80,220,210,.28);border-radius:6px;padding:8px 10px;margin:6px 0;color:#e7f6f8}.gx-dlg .g-card:hover{border-color:#3ee6d8;background:rgba(25,230,210,.1)}.gx-dlg .g-num{font:700 18px "JetBrains Mono",monospace;color:#ffd98a;min-width:1.6em}.gx-dlg .g-body{min-width:0;display:block}.gx-dlg .g-body b{display:block}.gx-dlg .g-ess{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:#c5d5df;font-size:13px;font-weight:400}.gx-dlg .g-chips{display:block;margin-top:4px}.gx-dlg .g-chip{display:inline-block;margin:2px 4px 0 0;padding:1px 6px;border:1px solid rgba(242,184,75,.5);border-radius:99px;font-size:11px;color:#ffd98a}.gx-dlg .g-extra,.gx-dlg .g-meta{display:block;margin-top:4px;font-size:12px;color:#8aa0bf;font-weight:400}body.gornilo-live #gx .gx-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;width:100%;margin-left:0;flex-wrap:wrap}body.gornilo-live #gx .gx-kpi{min-width:120px;max-width:100%;box-sizing:border-box;padding:8px 10px;overflow:hidden}body.gornilo-live #gx .gx-kpi b{display:block;font-size:22px;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}body.gornilo-live #gx .gx-kpi i{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;margin-top:4px;font-size:12px;line-height:1.25;white-space:normal;overflow:hidden;overflow-wrap:anywhere;word-break:break-word}body.gornilo-live #gx .gx-kpi .spk{display:none}.gx-dlg .itog-live{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}.gx-dlg .itog-live small{display:block;color:#8aa0bf;font-size:12px}';
+      style.textContent = 'body.gornilo-live .gx-fold .fn{letter-spacing:.02em;white-space:normal;line-height:1.2}body.gornilo-live .gx-fold .fs,body.gornilo-live .gx-fold .fl{display:none}body.gornilo-live .gx-fold .ft{display:block;width:100%;margin-top:3px;padding:0;background:transparent;border:0;color:#d5e6ea;font:12px/1.3 "Segoe UI",sans-serif;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.gx-dlg .g-hint{margin:0 0 8px;color:#8aa0bf;font-size:13px}.gx-dlg .g-sort{display:flex;gap:6px;margin:6px 0}.gx-dlg .g-sort button{background:transparent;color:#d5e6ea;border:1px solid rgba(80,220,210,.35)}.gx-dlg .g-sort button.on{background:#145c45;color:#d8ffe8;border-color:#4be39a}.gx-dlg .g-card{display:flex;gap:10px;width:100%;text-align:left;cursor:pointer;background:rgba(8,16,28,.72);border:1px solid rgba(80,220,210,.28);border-radius:6px;padding:8px 10px;margin:6px 0;color:#e7f6f8}.gx-dlg .g-card:hover{border-color:#3ee6d8;background:rgba(25,230,210,.1)}.gx-dlg .g-num{font:700 18px "JetBrains Mono",monospace;color:#ffd98a;min-width:1.6em}.gx-dlg .g-body{min-width:0;display:block}.gx-dlg .g-body b{display:block}.gx-dlg .g-ess{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:#c5d5df;font-size:13px;font-weight:400}.gx-dlg .g-chips{display:block;margin-top:4px}.gx-dlg .g-chip{display:inline-block;margin:2px 4px 0 0;padding:1px 6px;border:1px solid rgba(242,184,75,.5);border-radius:99px;font-size:11px;color:#ffd98a}.gx-dlg .g-extra,.gx-dlg .g-meta{display:block;margin-top:4px;font-size:12px;color:#8aa0bf;font-weight:400}body.gornilo-live #gx .gx-top{display:flex;flex-wrap:wrap;align-items:flex-start;align-content:flex-start;gap:10px 16px}body.gornilo-live #gx .gx-top>:first-child{flex:1 1 320px;min-width:min(100%,280px);max-width:100%}body.gornilo-live #gx .gx-title{white-space:nowrap;letter-spacing:.06em}body.gornilo-live #gx .gx-title em{display:inline-block;margin:0 0 0 8px}body.gornilo-live #gx .gx-mode{display:block;max-width:none;white-space:normal}body.gornilo-live #gx .gx-big{flex:1 1 360px;align-self:center}body.gornilo-live #gx .gx-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;flex:1 1 100%;width:auto;margin-left:0}body.gornilo-live #gx .gx-kpi{min-width:120px;max-width:100%;box-sizing:border-box;padding:8px 10px;overflow:hidden}body.gornilo-live #gx .gx-kpi b{display:block;font-size:22px;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}body.gornilo-live #gx .gx-kpi i{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;margin-top:4px;font-size:12px;line-height:1.25;white-space:normal;overflow:hidden;overflow-wrap:anywhere;word-break:break-word}body.gornilo-live #gx .gx-kpi .spk{display:none}.gx-dlg .itog-live{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}.gx-dlg .itog-live small{display:block;color:#8aa0bf;font-size:12px}body.gornilo-idle #cv{filter:saturate(.45) brightness(.62)}body.gornilo-idle #wires path.flow,body.gornilo-idle #gx .gx-seed input,body.gornilo-idle #gx .gx-colh.hero::after{animation-play-state:paused}#g-idle{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);z-index:4;pointer-events:none;text-align:center;background:rgba(6,10,18,.78);border:1px solid rgba(255,181,71,.55);padding:14px 16px;max-width:min(440px,92%)}#g-idle p{margin:8px 0;color:#ffe6a8;font:700 16px/1.35 Inter,Arial}#g-idle button{pointer-events:auto;background:#145c45;color:#d8ffe8;border:1px solid #4be39a;padding:8px 14px;font-weight:700}#g-idle .g-breath{width:64px;height:64px;margin:0 auto;border-radius:50%;background:radial-gradient(circle,rgba(176,124,255,.6),transparent 70%);animation:gornilo-breath 7s ease-in-out infinite}@keyframes gornilo-breath{0%,100%{transform:scale(.9);opacity:.4}50%{transform:scale(1.08);opacity:.85}}';
       document.head.appendChild(style);
     }
     const header = document.querySelector('header.hud');
