@@ -1,26 +1,53 @@
-// Связывает HUD v17 с живым API. Визуал страницы не заменяет.
+// Живые данные HUD. Демо-генератор рисует только пыль без текста и не трогает цифры.
 (function () {
   const live = window.GorniloLive && window.GorniloLive.createClient();
   if (!live) return;
+  document.body.classList.add('gornilo-live');
   const MAP_SRC = { 0: 'notes', 1: 'science', 2: 'networks', 3: 'market' };
-  const MAP_DEC = { 1: 'ready', 2: 'puzzle', 3: 'later', x: 'archive' };
+  const MAP_DEC = { work: 'ready', 1: 'ready', 2: 'puzzle', 3: 'later', x: 'archive' };
+  const LANE = { notes: 0, science: 1, networks: 2, market: 3, literature: 4 };
+  const COLOR = {
+    notes: '#19E6D2',
+    science: '#2D7BFF',
+    networks: '#B07CFF',
+    market: '#F2B84B',
+    literature: '#E0A45A',
+  };
+  const NEUTRAL = '#8AA0BF';
+  const SRC_NAME = {
+    notes: 'Заметки',
+    science: 'Наука',
+    networks: 'Нейросети',
+    market: 'Рынок',
+    literature: 'Литература',
+  };
+  const FOLD_NAME = ['АНКЕТА', 'ГОТОВЫЕ', 'ПАЗЛЫ', 'ОТЛОЖЕНО'];
   let state = null;
-  let demo = true;
   let launching = false;
   let toastTimer = null;
   let diversityReady = false;
+  let selectedId = '';
+  let online = false;
+  let replaying = false;
+  let quietTimer = null;
+  let replayTimer = null;
+  let replayIndex = 0;
+  let script = [];
+  const seenEvents = new Set();
 
   function esc(value) {
     return String(value ?? '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
   }
   function $(id) { return document.getElementById(id); }
+  function list(value) { return Array.isArray(value) ? value : []; }
+  function folders() { return (state && state.folders) || {}; }
 
   function showToast(text, kind) {
     let toast = $('live-toast');
     if (!toast) {
       toast = document.createElement('div');
       toast.id = 'live-toast';
-      toast.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:80;width:min(640px,calc(100% - 32px));background:#102226;color:#e7fff9;border:1px solid #3ee6d8;border-radius:4px;padding:16px 44px 16px 16px;cursor:pointer;box-shadow:0 12px 40px rgba(0,0,0,.45)';
+      toast.style.cssText = 'position:fixed;left:50%;top:72px;transform:translateX(-50%);z-index:90;width:min(680px,calc(100% - 32px));background:#102226;color:#e7fff9;border:1px solid #3ee6d8;border-radius:4px;padding:16px 44px 16px 16px;cursor:pointer;box-shadow:0 12px 40px rgba(0,0,0,.45)';
       toast.innerHTML = '<button type="button" data-live-x aria-label="Закрыть" style="position:absolute;top:8px;right:8px;background:transparent;color:#ffb547;border:1px solid rgba(255,181,71,.5);width:32px;height:32px">✕</button><p id="live-toast-text" style="margin:0"></p>';
       document.body.appendChild(toast);
       toast.addEventListener('click', () => { toast.hidden = true; });
@@ -29,7 +56,353 @@
     $('live-toast-text').textContent = text;
     toast.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { toast.hidden = true; }, 7000);
+    toastTimer = setTimeout(() => { toast.hidden = true; }, 8000);
+  }
+
+  function mskStamp(iso) {
+    const date = iso ? new Date(iso) : new Date();
+    const wall = new Date(date.getTime() + 3 * 3600 * 1000);
+    const day = wall.toISOString().slice(0, 10);
+    const clock = `${String(wall.getUTCHours()).padStart(2, '0')}:${String(wall.getUTCMinutes()).padStart(2, '0')}`;
+    return { day, clock };
+  }
+
+  function sourceOf(idea) {
+    const id = idea && Array.isArray(idea.inputs) && idea.inputs.find((item) => COLOR[item]);
+    return id || '';
+  }
+
+  function paintLink() {
+    const pill = $('netpill');
+    if (!pill) return;
+    pill.removeAttribute('href');
+    pill.className = `netpill ${online ? 'ok' : 'bad'}`;
+    pill.title = online ? 'Связь с сервером Горнила' : 'Нет связи с сервером';
+    const span = pill.querySelector('span');
+    if (span) span.textContent = online ? 'онлайн' : 'нет связи с сервером';
+  }
+
+  function questionsWord(count) {
+    const n10 = count % 10;
+    const n100 = count % 100;
+    if (n10 === 1 && n100 !== 11) return 'вопрос';
+    if (n10 >= 2 && n10 <= 4 && (n100 < 12 || n100 > 14)) return 'вопроса';
+    return 'вопросов';
+  }
+
+  function paintQuestions() {
+    const count = list(state && state.queue).length;
+    const tag = document.querySelector('.tag.a');
+    if (tag) tag.textContent = `${count} ${questionsWord(count).toUpperCase()} К ВАМ`;
+    const cta = document.querySelector('a.cta');
+    if (cta) {
+      cta.textContent = count ? 'Ответить на вопросы →' : 'Очередь пуста';
+      cta.href = '#gx-q';
+    }
+  }
+
+  function dayCounts() {
+    const pool = ['ready', 'puzzle', 'later', 'rework'].flatMap((key) => list(folders()[key]));
+    const byDay = {};
+    pool.forEach((idea) => {
+      const stamp = mskStamp(idea.updatedAt || idea.createdAt);
+      if (!stamp.day) return;
+      byDay[stamp.day] = (byDay[stamp.day] || 0) + 1;
+    });
+    const today = mskStamp(new Date().toISOString()).day;
+    const values = Object.values(byDay);
+    return {
+      today: byDay[today] || 0,
+      record: values.length ? Math.max(...values) : 0,
+    };
+  }
+
+  function paintCounters() {
+    const queue = list(state && state.queue);
+    const days = dayCounts();
+    const wait = $('bg-wait');
+    const day = $('bg-day');
+    const rec = $('bg-rec');
+    if (wait) wait.textContent = String(queue.length);
+    if (day) day.textContent = String(days.today);
+    if (rec) rec.textContent = String(days.record);
+    const cmp = $('cmp-day');
+    if (cmp) cmp.textContent = '';
+    const label = wait && wait.nextElementSibling;
+    if (label) {
+      const next = queue[0] ? queue[0].title : 'пусто';
+      label.innerHTML = `ждут решения<span class="wnx">следующая на решение (${queue.length}) · ${esc(next)}</span>`;
+    }
+  }
+
+  function foldHtml(name, ideas) {
+    const stars = ideas.length ? '★'.repeat(Math.min(ideas.length, 8)) : '';
+    const last = ideas.length ? ideas[ideas.length - 1].title : '';
+    return `<div class="fh"><span class="fn">${name} ›</span><span class="fk">${ideas.length}</span></div><div class="fs">${stars}</div><div class="fl">${esc(last)}</div>`;
+  }
+
+  function paintFolds() {
+    const nodes = document.querySelectorAll('#gx-ov .gx-fold');
+    const groups = [
+      list(state && state.queue),
+      list(folders().ready),
+      list(folders().puzzle),
+      list(folders().later),
+    ];
+    nodes.forEach((node, index) => {
+      if (!FOLD_NAME[index]) return;
+      const ideas = groups[index] || [];
+      node.innerHTML = foldHtml(FOLD_NAME[index], ideas);
+      node.dataset.count = String(ideas.length);
+      node.dataset.liveFolder = ['queue', 'ready', 'puzzle', 'later'][index];
+    });
+    const slag = list(folders().slag);
+    const rework = list(folders().rework);
+    const slagNode = document.querySelector('#gx-ov .gx-bin.slag');
+    const storeNode = document.querySelector('#gx-ov .gx-bin:not(.slag)');
+    if (slagNode) {
+      slagNode.innerHTML = `<div class="bh">ШЛАК<b>${slag.length}</b></div><ul>${slag.slice(-3).map((idea) => `<li><span class="n">${esc(idea.title)}</span><i>${esc(idea.reason || '')}</i></li>`).join('')}</ul>`;
+    }
+    if (storeNode) {
+      storeNode.innerHTML = `<div class="bh">СКЛАД<b>${rework.length}</b></div><ul>${rework.slice(-3).map((idea) => `<li>${esc(idea.title)}</li>`).join('')}</ul>`;
+    }
+  }
+
+  function paintQueue() {
+    const queue = list(state && state.queue);
+    const node = $('gx-q');
+    if (!node) return;
+    const decided = state && state.progress ? state.progress.decided : 0;
+    const total = decided + queue.length;
+    const width = total ? Math.round(decided / total * 100) : 0;
+    node.innerHTML = `<h5><span>ОЧЕРЕДЬ</span><span class="qit">итог дня: в папки <b>${dayCounts().today}</b></span><button type="button" class="qnx" id="q-nx">Следующая на решение (${queue.length})</button><button type="button" class="qall" id="q-all">Вся очередь</button></h5><div class="qbar qbig2"><i style="width:${width}%"></i><span>решено <b>${decided}</b>/${total}</span></div><ol>${queue.map((idea, index) => `<li data-live-id="${esc(idea.id)}"${idea.id === selectedId ? ' class="cur"' : ''}><em>${index + 1}</em><span>${esc(idea.title)}</span></li>`).join('') || '<li class="emp">очередь пуста</li>'}</ol>`;
+  }
+
+  function paintJournal() {
+    const node = $('log');
+    if (!node || !state) return;
+    const rows = list(state.events).slice(-8).reverse();
+    node.innerHTML = rows.length
+      ? rows.map((event) => `<div><span class="lt">${esc(mskStamp(event.at).clock)}</span><span class="lx">${esc(event.message)}</span></div>`).join('')
+      : '<div><span class="lx">журнал пуст</span></div>';
+  }
+
+  function allIdeas() {
+    const bag = list(state && state.queue).concat(
+      ['ready', 'puzzle', 'later', 'rework', 'slag'].flatMap((key) => list(folders()[key])),
+    );
+    const map = new Map();
+    bag.forEach((idea) => { if (idea && idea.id && !map.has(idea.id)) map.set(idea.id, idea); });
+    return [...map.values()];
+  }
+
+  function ideaByTitle(title) {
+    return allIdeas().find((idea) => idea.title === title) || null;
+  }
+
+  function linkItems(links) {
+    return list(links).map((link) => {
+      if (!link) return null;
+      if (typeof link === 'string') return { title: link, url: '' };
+      return { title: link.title || link.url || '', url: link.url || '' };
+    }).filter((link) => link && (link.title || link.url));
+  }
+
+  function pitchSection(title, value, empty) {
+    const text = String(value || '').trim();
+    const body = text ? `<p>${esc(text)}</p>` : `<p>${empty || ''}</p>`;
+    return `<details class="pz-s pz-d" open><summary>${title}</summary>${body}</details>`;
+  }
+
+  function renderPitch(idea) {
+    const links = linkItems(idea && idea.links);
+    const linkHtml = links.length
+      ? `<ul class="pz-ln">${links.map((link) => (link.url
+        ? `<li><a href="${esc(link.url)}" target="_blank" rel="noopener">${esc(link.title || link.url)}</a></li>`
+        : `<li>${esc(link.title)}</li>`)).join('')}</ul>`
+      : '<p></p>';
+    return [
+      `<div class="pz-one"><b>ПИТЧ</b>${esc(idea && idea.title ? idea.title : '')}</div>`,
+      pitchSection('СУТЬ', idea && idea.essence),
+      pitchSection('ЗАДАЧА', idea && idea.task),
+      pitchSection('АНАЛИЗ', idea && idea.analysis),
+      pitchSection('ПЛЮСЫ', idea && idea.pros),
+      pitchSection('МИНУСЫ', idea && idea.cons),
+      pitchSection('КАК ПРИМЕНИТЬ В ВАШИХ ПРОЕКТАХ', idea && idea.projects, 'проект не указан'),
+      pitchSection('ПЕРВЫЕ ШАГИ', idea && idea.firstStep),
+      `<details class="pz-s pz-d" open><summary>ИСТОЧНИКИ, ПРОГРАММЫ, СТАТЬИ</summary>${linkHtml}</details>`,
+    ].join('');
+  }
+
+  function lookupIdea(particle) {
+    if (particle && particle.liveId) {
+      const found = allIdeas().find((item) => item.id === particle.liveId);
+      if (found) return found;
+    }
+    if (particle && particle.txt) {
+      const found = ideaByTitle(particle.txt);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  window.GorniloLivePitch = function livePitch(particle) {
+    return renderPitch(lookupIdea(particle) || window.GorniloLiveIdea || null);
+  };
+
+  const STATUS_LABEL = {
+    queue: 'анкета · ждёт решения',
+    ready: 'готовые',
+    puzzle: 'пазлы',
+    later: 'отложено',
+    rework: 'переделка',
+    slag: 'шлак',
+  };
+  const SCORE_AXIS = [
+    ['новизна', 'novelty'],
+    ['польза', 'usefulness'],
+    ['выполнимость', 'feasibility'],
+    ['связь с целями', 'fit'],
+  ];
+
+  function versionSuffix(idea) {
+    const title = idea.title || '';
+    const hits = list(state && state.events).filter((event) => {
+      const message = event && event.message ? event.message : '';
+      return message.includes(`«${title}»`) && (event.type === 'judge' || /[Пп]ередел/.test(message));
+    });
+    if (!hits.length && idea.status !== 'rework') return '';
+    const count = Math.max(hits.length, idea.status === 'rework' ? 1 : 0);
+    return count ? ` · v${count + 1}` : '';
+  }
+
+  function parentsOf(idea) {
+    const title = idea && idea.title;
+    if (!title) return [];
+    for (const event of list(state && state.events)) {
+      const message = event && event.message ? event.message : '';
+      if (!message.includes(`«${title}»`)) continue;
+      const match = message.match(/из:\s*([^.]*)/);
+      if (!match) continue;
+      return match[1].split(',').map((item) => item.trim()).filter(Boolean);
+    }
+    return [];
+  }
+
+  function tokens(text) {
+    return String(text || '').toLowerCase().split(/[^a-zа-яё0-9]+/i).filter((word) => word.length > 3);
+  }
+
+  function nearestInFolders(idea) {
+    const pool = ['ready', 'puzzle', 'later', 'rework'].flatMap((key) => list(folders()[key]))
+      .filter((other) => other && other.id !== idea.id && other.title);
+    if (!pool.length) return '';
+    const mine = new Set(tokens(idea.title));
+    let best = null;
+    let score = 0;
+    pool.forEach((other) => {
+      const shared = tokens(other.title).filter((word) => mine.has(word)).length;
+      const pct = mine.size ? Math.round(shared / mine.size * 100) : 0;
+      if (pct > score) { score = pct; best = other; }
+    });
+    if (!best || score <= 0) return '';
+    return `«${best.title}», похожесть ${score}%`;
+  }
+
+  function paintScores(idea) {
+    const scores = idea && idea.scores ? idea.scores : null;
+    const values = SCORE_AXIS.map(([, key]) => {
+      const value = scores && scores[key];
+      return value == null || value === '' ? null : Number(value);
+    });
+    const known = values.filter((value) => Number.isFinite(value));
+    const valueNode = $('c-v');
+    if (valueNode) valueNode.textContent = known.length === values.length ? (known.reduce((sum, value) => sum + value, 0) / known.length).toFixed(1) : 'нет данных';
+    const axes = $('c-ax');
+    if (axes) {
+      axes.innerHTML = SCORE_AXIS.map(([label], index) => {
+        const value = values[index];
+        const text = Number.isFinite(value) ? String(value) : 'нет данных';
+        const width = Number.isFinite(value) ? Math.round(value / 5 * 100) : 0;
+        return `<div class="gx-ax"><span>${label}</span><span class="b"><i style="width:${width}%"></i></span><b>${text}</b></div>`;
+      }).join('');
+    }
+    const ring = $('c-ring');
+    if (ring) ring.innerHTML = '';
+  }
+
+  function paintCard() {
+    const titleNode = $('c-t');
+    const shown = titleNode ? titleNode.textContent.replace(/ · v\d+$/, '') : '';
+    const idea = (selectedId && allIdeas().find((item) => item.id === selectedId))
+      || ideaByTitle(shown)
+      || list(state && state.queue)[0]
+      || null;
+    window.GorniloLiveIdea = idea;
+    const clear = (id, html) => { const node = $(id); if (node) node.innerHTML = html; };
+    const write = (id, value) => { const node = $(id); if (node) node.textContent = value; };
+    if (!idea) {
+      if (titleNode) titleNode.textContent = 'Очередь пуста';
+      const full = $('c-fullb');
+      if (full) full.innerHTML = renderPitch(null);
+      ['c-ed', 'c-was', 'c-ls', 'c-sug', 'c-near', 'c-triz', 'c-lin', 'c-par', 'c-next', 'c-imp'].forEach((id) => clear(id, ''));
+      write('c-src', 'нет данных');
+      write('c-stg', 'нет данных');
+      write('c-i1', 'нет данных');
+      write('c-i2', 'нет данных');
+      write('c-i3', 'нет данных');
+      paintScores(null);
+      return;
+    }
+    const inputs = list(idea.inputs);
+    const parents = parentsOf(idea);
+    const nearest = nearestInFolders(idea);
+    const status = idea.decision || STATUS_LABEL[idea.status] || 'нет данных';
+    if (titleNode) titleNode.textContent = `${idea.title}${versionSuffix(idea)}`;
+    write('c-auto', '· живая идея');
+    write('c-stg', status);
+    write('c-src', inputs.length ? inputs.map((id) => SRC_NAME[id] || id).join(', ') : 'нет данных');
+    write('c-age', '');
+    write('c-i1', parents.length ? parents.join(' → ') : (inputs.length ? inputs.map((id) => SRC_NAME[id] || id).join(', ') : 'нет данных'));
+    write('c-i2', idea.analysis || 'нет данных');
+    write('c-i3', status);
+    clear('c-was', '');
+    clear('c-ls', '');
+    clear('c-ed', idea.essence ? `<div class="ced"><p class="sut">${esc(idea.essence)}</p></div>` : '<p>нет данных</p>');
+    const pitch = $('c-pitch');
+    if (pitch) pitch.textContent = idea.essence || 'нет данных';
+    const full = $('c-fullb');
+    if (full) full.innerHTML = renderPitch(idea);
+    clear('c-lin', parents.length ? `<em>Родословная:</em> ${esc(parents.join(' → '))}` : '<em>Родословная:</em> нет данных');
+    clear('c-near', nearest ? `<b>Ближайший в папках</b> ${esc(nearest)}` : '');
+    clear('c-sug', idea.firstStep ? `<div class="nx"><b>Следующий шаг</b>${esc(idea.firstStep)}</div>` : '<div class="nx"><b>Следующий шаг</b>нет данных</div>');
+    clear('c-triz', '');
+    clear('c-par', '');
+    const imp = $('c-imp');
+    if (imp) imp.style.display = 'none';
+    const head = document.querySelector('#card h4');
+    if (head && head.firstChild) head.firstChild.textContent = 'КАРТОЧКА ИДЕИ · ЖИВАЯ ';
+    paintScores(idea);
+  }
+
+  function paintChrome() {
+    const badge = document.querySelector('.gx-title .ex');
+    if (badge) badge.textContent = 'ЖИВОЙ ПОТОК';
+    paintQuestions();
+    paintLink();
+    const replay = $('live-replay');
+    if (replay) replay.hidden = !replaying;
+  }
+
+  function paint() {
+    if (!state) return;
+    paintCounters();
+    paintFolds();
+    paintQueue();
+    paintJournal();
+    paintCard();
+    paintChrome();
+    paintRun();
   }
 
   function paintRun() {
@@ -38,7 +411,7 @@
     const cycle = (state && state.cycle) || {};
     if (launching) {
       run.disabled = true;
-      run.innerHTML = '<span style="display:inline-block;width:12px;height:12px;border:2px solid rgba(7,16,20,.35);border-top-color:#071014;border-radius:50%;animation:spin .7s linear infinite;vertical-align:-2px;margin-right:6px"></span> Запускаю…';
+      run.textContent = 'Запускаю…';
       return;
     }
     run.disabled = Boolean(cycle.running);
@@ -47,53 +420,212 @@
     if (!status || !state) return;
     const llm = state.llm || {};
     if (!llm.configured && cycle.thinking) status.textContent = 'мозг думает…';
-    else if (!llm.configured && cycle.requestedAt) status.textContent = `внешний мозг · заявка ждёт · ближайший ${cycle.nextRunLabel || ''}`;
-    else status.textContent = llm.configured ? (llm.model || 'нейросеть') : 'внешний мозг';
-    const lamp = document.querySelector('header.hud .lamp, #netpill i');
-    if (!llm.configured && cycle.thinking && lamp) lamp.style.background = '#ffb547';
+    else if (!llm.configured && cycle.requestedAt) status.textContent = `заявка ждёт · ближайший ${cycle.nextRunLabel || ''}`;
+    else status.textContent = online ? 'онлайн' : 'нет связи с сервером';
   }
 
-  function paint() {
-    if (demo || !state) return;
-    const idea = (state.queue || [])[0] || null;
-    window.GorniloLiveIdea = idea;
-    const title = $('c-t');
-    if (title) title.textContent = idea ? idea.title : 'Очередь пуста';
-    const full = $('c-fullb');
-    if (full) {
-      full.innerHTML = idea
-        ? `<p><b>Суть.</b> ${esc(idea.essence)}</p><p><b>Задача.</b> ${esc(idea.task)}</p><p><b>Разбор.</b> ${esc(idea.analysis)}</p><p><b>Плюсы.</b> ${esc(idea.pros)}</p><p><b>Минусы.</b> ${esc(idea.cons)}</p><p><b>В делах.</b> ${esc(idea.projects)}</p><p><b>Первый шаг.</b> ${esc(idea.firstStep)}</p>`
-        : '<p>В очереди нет идей.</p>';
+  function openLivePitch() {
+    const idea = window.GorniloLiveIdea;
+    let node = $('gx-pg');
+    if (!node) {
+      node = document.createElement('div');
+    node.id = 'gx-pg';
+    node.className = 'gx-pg on';
+      node.setAttribute('role', 'dialog');
+      document.body.appendChild(node);
     }
-    const mini = $('c-pitch');
-    if (mini && idea) mini.textContent = idea.essence || '';
-    const wait = $('bg-wait');
-    if (wait) wait.textContent = String((state.queue || []).length);
-    const folds = document.querySelectorAll('#gx-ov .gx-fold .fk');
-    const counts = [
-      (state.queue || []).length,
-      ((state.folders || {}).ready || []).length,
-      ((state.folders || {}).puzzle || []).length,
-      ((state.folders || {}).later || []).length,
-    ];
-    folds.forEach((node, index) => { if (counts[index] != null) node.textContent = String(counts[index]); });
-    const slag = document.querySelector('#gx-ov .gx-bin.slag .bh b');
-    if (slag) slag.textContent = String(((state.folders || {}).slag || []).length);
-    const badge = document.querySelector('.gx-title .ex');
-    if (badge) badge.textContent = 'ЖИВОЙ ПОТОК';
-    const head = document.querySelector('#card h4');
-    if (head && head.firstChild) head.firstChild.textContent = 'КАРТОЧКА ИДЕИ · ЖИВАЯ ';
-    const lad = $('lad');
-    if (lad && state.settings && !lad.dataset.busy) {
-      lad.innerHTML = state.settings.ladder.map((item) => `<li><button type="button" data-live-lad="${esc(item.id)}">${esc(item.title)}</button></li>`).join('');
+    node.hidden = false;
+    node.innerHTML = `<div class="pg-in"><button type="button" class="pg-x" aria-label="Закрыть питч">✕</button><div class="pg-h"><span class="pg-tag">ПИТЧ ИДЕИ</span><h3>${esc(idea ? idea.title : '')}</h3></div>${renderPitch(idea)}<div class="pg-b"><button type="button" class="pg-x2">Закрыть</button></div></div>`;
+    node.querySelectorAll('.pg-x, .pg-x2').forEach((button) => {
+      button.onclick = () => { node.remove(); };
+    });
+  }
+
+  function openDialog(html) {
+    const dlg = $('dlg');
+    if (!dlg) return;
+    dlg.innerHTML = `${html}<div class="it-b"><button type="button" id="dlg-x">Закрыть</button></div>`;
+    dlg.classList.add('on');
+    const close = $('dlg-x');
+    if (close) close.onclick = () => dlg.classList.remove('on');
+  }
+
+  function ideaLines(ideas) {
+    return ideas.length
+      ? `<ol>${ideas.map((idea) => `<li data-live-id="${esc(idea.id)}"><b>${esc(idea.title)}</b>${idea.reason ? `<small> · ${esc(idea.reason)}</small>` : ''}</li>`).join('')}</ol>`
+      : '<p>Пусто.</p>';
+  }
+
+  function showFolder(index) {
+    const groups = [list(state.queue), list(folders().ready), list(folders().puzzle), list(folders().later)];
+    const ideas = groups[index] || [];
+    openDialog(`<h4>${FOLD_NAME[index] || 'ПАПКА'} · ${ideas.length}</h4>${ideaLines(ideas)}`);
+  }
+
+  function showQueue() {
+    const ideas = list(state.queue);
+    openDialog(`<h4>ВСЯ ОЧЕРЕДЬ · ${ideas.length}</h4>${ideaLines(ideas)}`);
+  }
+
+  function showItog() {
+    const days = dayCounts();
+    const slag = list(folders().slag).length;
+    const rework = list(folders().rework).length;
+    openDialog(`<h4>ИТОГ ДНЯ</h4><p>Дошло до папок сегодня: ${days.today}. Рекорд дня: ${days.record}. Ждут решения: ${list(state.queue).length}. Склад: ${rework}. Шлак: ${slag}.</p>`);
+  }
+
+  window.GorniloHudHooks = window.GorniloHudHooks || {};
+  window.GorniloHudHooks.openFolder = showFolder;
+  window.GorniloHudHooks.openQueue = showQueue;
+  window.GorniloHudHooks.openItog = showItog;
+  window.GorniloHudHooks.openStore = () => openDialog(`<h4>СКЛАД · ${list(folders().rework).length}</h4>${ideaLines(list(folders().rework))}`);
+  window.GorniloHudHooks.openSlag = () => openDialog(`<h4>ШЛАК · ${list(folders().slag).length}</h4>${ideaLines(list(folders().slag))}`);
+  window.GorniloHudHooks.paintAfter = paintCard;
+  window.GorniloHudHooks.pickParticle = (particle) => {
+    const idea = lookupIdea(particle);
+    if (!idea) return;
+    selectedId = idea.id;
+    paintCard();
+  };
+  window.GorniloHudHooks.repaint = () => { if (state) paint(); };
+
+  function actorFromIdea(idea, fate) {
+    const input = sourceOf(idea);
+    return {
+      title: idea.title,
+      fate: fate || idea.status || 'queue',
+      input,
+      reason: idea.reason || '',
+      id: idea.id,
+      color: COLOR[input] || NEUTRAL,
+      srcName: SRC_NAME[input] || 'источник не указан',
+      lane: LANE[input] == null ? 0 : LANE[input],
+    };
+  }
+
+  function quoted(message) {
+    const found = String(message || '').match(/«([^»]+)»/g) || [];
+    return found.map((item) => item.slice(1, -1)).filter(Boolean);
+  }
+
+  function actorsFromEvent(event) {
+    const titles = quoted(event.message);
+    if (!titles.length) return [];
+    const known = new Map(allIdeas().map((idea) => [idea.title, idea]));
+    return titles.map((title) => {
+      const idea = known.get(title);
+      if (idea) return actorFromIdea(idea, idea.status === 'queue' ? 'queue' : idea.status);
+      let fate = 'queue';
+      if (event.type === 'judge' && /Шлак/.test(event.message)) fate = 'slag';
+      else if (event.type === 'judge') fate = 'rework';
+      else if (event.type === 'grain') fate = 'queue';
+      const inputMatch = String(event.message).match(/^(notes|science|networks|market|literature)/);
+      const input = inputMatch ? inputMatch[1] : '';
+      return {
+        title,
+        fate,
+        input,
+        reason: fate === 'slag' || fate === 'rework' ? event.message : '',
+        id: '',
+        color: COLOR[input] || NEUTRAL,
+        srcName: SRC_NAME[input] || 'источник не указан',
+        lane: LANE[input] == null ? 0 : LANE[input],
+      };
+    });
+  }
+
+  function buildScript() {
+    const events = list(state && state.events);
+    let start = 0;
+    events.forEach((event, index) => {
+      if (event.type === 'cycle' || /Цикл/.test(event.message || '')) start = index;
+    });
+    const cycle = events.slice(start);
+    const cast = [];
+    cycle.forEach((event) => { actorsFromEvent(event).forEach((actor) => cast.push({ ...actor, event })); });
+    allIdeas().forEach((idea) => {
+      if (!cast.some((item) => item.title === idea.title)) cast.push(actorFromIdea(idea));
+    });
+    script = cast;
+    replayIndex = 0;
+    const stamp = cycle[0] && cycle[0].at;
+    const badge = $('live-replay');
+    if (badge) badge.textContent = stamp ? `повтор цикла ${mskStamp(stamp).clock}` : 'повтор цикла';
+  }
+
+  function plaqueFor(event) {
+    let node = $('live-plaque');
+    if (!node) {
+      node = document.createElement('div');
+      node.id = 'live-plaque';
+      node.style.cssText = 'position:absolute;z-index:5;left:16px;top:46px;max-width:46%;background:rgba(8,14,20,.92);border:1px solid #ffd98a;color:#ffe6a8;padding:6px 8px;font:600 12.5px/1.35 Inter,Arial';
+      const stage = $('stage');
+      if (stage) stage.appendChild(node);
     }
-    paintRun();
+    if (!event) { node.hidden = true; return; }
+    let text = '';
+    if (event.type === 'cross') text = `РОЖДАЕТСЯ · ${event.message}`;
+    else if (event.type === 'editor') text = `было → стало · ${event.message}`;
+    else if (event.type === 'judge') text = event.message;
+    node.hidden = !text;
+    node.textContent = text;
+  }
+
+  function spawn(actor, event) {
+    if (!window.GorniloHudApi || !actor || !actor.title) return;
+    window.GorniloHudApi.spawnSeed({
+      live: 1,
+      txt: actor.title,
+      src: actor.lane,
+      fate: actor.fate === 'archive' ? 'queue' : actor.fate,
+      reason: actor.reason,
+      color: actor.color,
+      srcName: actor.srcName,
+      id: actor.id,
+      dur: 9,
+    });
+    plaqueFor(event || null);
+  }
+
+  function stepReplay() {
+    if (!replaying || !script.length) return;
+    const actor = script[replayIndex % script.length];
+    replayIndex += 1;
+    spawn(actor, actor.event || null);
+  }
+
+  function startReplay() {
+    if (!script.length) {
+      replaying = false;
+      paintChrome();
+      return;
+    }
+    replaying = true;
+    paintChrome();
+    clearInterval(replayTimer);
+    stepReplay();
+    replayTimer = setInterval(stepReplay, 2600);
+  }
+
+  function stopReplay() {
+    replaying = false;
+    clearInterval(replayTimer);
+    replayTimer = null;
+    paintChrome();
+  }
+
+  function noteLiveEvent(event) {
+    stopReplay();
+    actorsFromEvent(event).forEach((actor) => spawn(actor, event));
+    clearTimeout(quietTimer);
+    quietTimer = setTimeout(startReplay, 12000);
   }
 
   async function refresh() {
     state = await live.state();
-    demo = false;
     paint();
+    buildScript();
+    if (!replayTimer && !quietTimer) startReplay();
   }
 
   async function onRun() {
@@ -102,13 +634,14 @@
     paintRun();
     try {
       const result = await live.runCycle();
-      if (result && result.woke) showToast(result.message, 'ok');
-      else if (result && result.missingKey) showToast(result.message, result.already ? 'warn' : 'ok');
-      else showToast('Цикл запущен', 'ok');
+      const message = (result && result.message) || 'Цикл запущен';
+      if (result && (result.already || result.status === 409)) showToast(`Занято. ${message}`, 'warn');
+      else if (result && result.ok !== false) showToast(`Принято. ${message}`, 'ok');
+      else showToast(`Ошибка. ${message}`, 'bad');
       await refresh();
     } catch (error) {
-      const text = error && error.status ? error.message : 'Сеть не ответила';
-      showToast(text, 'bad');
+      const busy = error && (error.status === 409 || error.status === 429);
+      showToast(`${busy ? 'Занято' : 'Ошибка'}. ${error.message || 'Сеть не ответила'}`, busy ? 'warn' : 'bad');
     } finally {
       launching = false;
       paintRun();
@@ -123,6 +656,14 @@
       bar.innerHTML = '<button type="button" id="live-run">Запустить цикл</button><button type="button" id="live-key" style="background:transparent;color:#3ee6d8;border:1px solid rgba(80,220,210,.4)">Ключ</button><a href="/simple">Простой вид</a><a href="/theory">Теория</a><span id="live-status" style="color:#8fb0b4"></span>';
       header.appendChild(bar);
     }
+    if (!$('live-replay')) {
+      const badge = document.createElement('div');
+      badge.id = 'live-replay';
+      badge.hidden = true;
+      badge.style.cssText = 'position:absolute;z-index:6;right:12px;top:8px;font:600 12px "JetBrains Mono",monospace;color:#ffd98a;background:rgba(8,14,20,.88);border:1px solid rgba(255,217,138,.45);padding:4px 8px';
+      const stage = $('stage');
+      if (stage) stage.appendChild(badge);
+    }
     if ($('c-dec') && !$('live-comment')) {
       const box = document.createElement('textarea');
       box.id = 'live-comment';
@@ -130,9 +671,6 @@
       box.style.cssText = 'width:100%;margin-top:6px;background:#0d1a1e;color:#eaf7f8;border:1px solid rgba(62,230,216,.35);border-radius:3px;padding:8px';
       $('c-dec').appendChild(box);
     }
-    const style = document.createElement('style');
-    style.textContent = '@keyframes spin{to{transform:rotate(360deg)}}';
-    document.head.appendChild(style);
     $('live-run').addEventListener('click', onRun);
     $('live-key').addEventListener('click', async () => {
       const value = window.prompt('Ключ хозяина', live.getToken() || '');
@@ -140,45 +678,57 @@
       try {
         await live.checkToken(value.trim());
         live.setToken(value.trim());
-        showToast('Ключ сохранён', 'ok');
+        showToast('Принято. Ключ сохранён', 'ok');
       } catch (error) {
-        showToast(error.message || 'Ключ не подошёл', 'bad');
+        showToast(`Ошибка. ${error.message || 'Ключ не подошёл'}`, 'bad');
       }
     });
+    const cta = document.querySelector('a.cta');
+    if (cta) cta.addEventListener('click', (event) => {
+      event.preventDefault();
+      const queue = $('gx-q');
+      if (queue) queue.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      showQueue();
+    });
+    document.addEventListener('click', (event) => {
+      const pitchButton = event.target.closest && event.target.closest('#c-pz, .pz-open');
+      if (pitchButton) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        openLivePitch();
+        return;
+      }
+      const row = event.target.closest && event.target.closest('[data-live-id]');
+      if (row && state) {
+        selectedId = row.getAttribute('data-live-id');
+        paintCard();
+        paintQueue();
+      }
+      if (event.target.closest && event.target.closest('#q-nx')) {
+        const queue = list(state && state.queue);
+        if (!queue.length) return;
+        const index = Math.max(0, queue.findIndex((idea) => idea.id === selectedId));
+        selectedId = queue[(index + 1) % queue.length].id;
+        paintCard();
+        paintQueue();
+      }
+    }, true);
     const seed = $('gx-seed');
     const seedBtn = $('b-seed');
     async function throwSeed() {
       const text = seed && seed.value.trim();
-      if (!text || demo) return;
+      if (!text) return;
       try {
         await live.addNote(text);
-        showToast('Зерно принято в заметки', 'ok');
+        showToast('Принято. Зерно легло в заметки', 'ok');
+        seed.value = '';
+        await refresh();
       } catch (error) {
-        showToast(error.message || 'Не удалось положить зерно', 'bad');
+        showToast(`Ошибка. ${error.message || 'Не удалось положить зерно'}`, 'bad');
       }
     }
     if (seedBtn) seedBtn.addEventListener('click', throwSeed);
     if (seed) seed.addEventListener('keydown', (event) => { if (event.key === 'Enter') throwSeed(); });
-    document.addEventListener('click', (event) => {
-      const toggle = event.target.closest && event.target.closest('[data-st]');
-      if (toggle && state && state.settings) {
-        const index = Number(toggle.dataset.st);
-        const id = MAP_SRC[index];
-        if (!id) return;
-        const enabled = window.GorniloHudApi ? true : true;
-        const settings = structuredClone(state.settings);
-        const input = settings.inputs.find((item) => item.id === id);
-        if (!input) return;
-        input.enabled = !input.enabled;
-        live.saveSettings(settings).then(refresh).catch((error) => showToast(error.message, 'bad'));
-      }
-      const lad = event.target.closest && event.target.closest('[data-live-lad]');
-      if (lad && state) {
-        const settings = structuredClone(state.settings);
-        settings.focus = { mode: 'one', ids: [lad.dataset.liveLad] };
-        live.saveSettings(settings).then(refresh).catch((error) => showToast(error.message, 'bad'));
-      }
-    }, true);
     const range = $('divr');
     if (range) {
       range.addEventListener('change', () => {
@@ -189,55 +739,42 @@
         settings.diversity = diversity;
         const label = $('divr-v');
         if (label) label.textContent = diversity === 'close' ? 'близкие' : diversity === 'incompatible' ? 'несовместимые' : 'смешанные';
-        live.saveSettings(settings).then(refresh).catch((error) => showToast(error.message, 'bad'));
+        live.saveSettings(settings).then(refresh).catch((error) => showToast(`Ошибка. ${error.message}`, 'bad'));
       });
     }
-    document.addEventListener('keydown', (event) => {
-      if (event.key !== 'Escape') return;
-      const toast = $('live-toast');
-      if (toast && !toast.hidden) { toast.hidden = true; return; }
-      const dlg = $('dlg');
-      if (dlg && dlg.classList.contains('on')) dlg.classList.remove('on');
-    }, true);
-    const dlg = $('dlg');
-    if (dlg) dlg.addEventListener('click', (event) => { if (event.target === dlg) dlg.classList.remove('on'); });
-    window.GorniloHudHooks.paintAfter = paint;
     window.GorniloHudHooks.onDecide = function (code) {
       const idea = window.GorniloLiveIdea;
       const decision = MAP_DEC[code];
-      if (!idea || !decision || demo) return;
+      if (!idea || !decision) return;
       const comment = ($('live-comment') || {}).value || '';
-      live.decide(idea.id, decision, comment).then(refresh).catch((error) => showToast(error.message, 'bad'));
+      live.decide(idea.id, decision, comment).then(refresh).catch((error) => showToast(`Ошибка. ${error.message}`, 'bad'));
     };
   }
 
-  function markDemo() {
-    demo = true;
-    const badge = document.querySelector('.gx-title .ex');
-    if (badge && badge.textContent.indexOf('демо') < 0) badge.textContent = `${badge.textContent} · демо`;
-  }
-
   mount();
+  paintLink();
   refresh().then(() => {
     diversityReady = true;
-    const range = $('divr');
-    if (range && state && state.settings) {
-      range.value = state.settings.diversity === 'close' ? '15' : state.settings.diversity === 'incompatible' ? '85' : '60';
-    }
-    Object.entries(MAP_SRC).forEach(([index, id]) => {
-      const input = state.settings.inputs.find((item) => item.id === id);
-      if (!input || !window.GorniloHudApi) return;
-    });
-    if (window.GorniloHudApi) window.GorniloHudApi.log('<b>Живые данные</b>: очередь и папки с сервера. Поток частиц идёт как в макете.');
     live.stream((event) => {
-      if (window.GorniloHudApi) {
-        window.GorniloHudApi.logNow(`<b>${esc(event.message)}</b>`);
-        const src = event.type === 'judge' ? 2 : event.type === 'queue' ? 0 : 1;
-        try {
-          window.GorniloHudApi.spawnSeed({ txt: String(event.message || '').slice(0, 80), src, tag: { dir: 'mind', usr: 1 } });
-        } catch (_) { /* поток уже рисуется сам */ }
+      const key = `${event.at}|${event.message}`;
+      if (!seenEvents.has(key)) {
+        seenEvents.add(key);
+        if (state && Array.isArray(state.events)) state.events.push(event);
+        paintJournal();
+        noteLiveEvent(event);
       }
-      if (event.type === 'done' || event.type === 'queue' || event.type === 'judge') refresh().catch(() => {});
+      if (event.type === 'done' || event.type === 'queue' || event.type === 'judge' || event.type === 'editor') {
+        refresh().catch(() => {});
+      }
+    }, (status) => {
+      online = status === 'online';
+      paintLink();
+      paintRun();
     });
-  }).catch(() => { markDemo(); });
+  }).catch(() => {
+    online = false;
+    paintLink();
+    const badge = document.querySelector('.gx-title .ex');
+    if (badge) badge.textContent = 'ЖИВОЙ ПОТОК · нет связи с сервером';
+  });
 }());
