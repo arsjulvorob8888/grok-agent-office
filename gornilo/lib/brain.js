@@ -231,6 +231,7 @@ async function buildPackage({ store, fetchImpl }) {
     loopBack,
     rework,
     ownerNotes,
+    corrections: Array.isArray(state.corrections) ? state.corrections.slice(-50) : [],
     taste,
     tasteText,
     knownTitles,
@@ -449,6 +450,22 @@ async function applyResult({ store, body, emit, delayMs = 0 }) {
     dropped: warnings.filter((line) => line.startsWith('Повтор')).length,
     warnings,
   };
+}
+
+function rememberCorrection(draft, idea, to, why) {
+  if (!idea || idea.decidedBy !== 'brain' || idea.status === to) return null;
+  const row = {
+    pitchId: idea.id,
+    title: idea.title || '',
+    from: idea.status,
+    to,
+    comment: clipText(why, 200),
+    at: new Date().toISOString(),
+  };
+  draft.corrections = Array.isArray(draft.corrections) ? draft.corrections : [];
+  draft.corrections.push(row);
+  if (draft.corrections.length > 50) draft.corrections.splice(0, draft.corrections.length - 50);
+  return row;
 }
 
 function findExisting(ideas, row) {
@@ -677,6 +694,7 @@ module.exports = {
   HttpError,
   buildPackage,
   applyResult,
+  rememberCorrection,
   moveToSlag,
   patchPitch,
 };

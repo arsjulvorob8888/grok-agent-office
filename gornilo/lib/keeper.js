@@ -107,7 +107,13 @@ async function advanceKeeper({ store, hook, post, emit, now = Date.now() }) {
       secret: hook.secret,
       signingSecret: hook.signingSecret,
       mode: hook.mode,
-      payload: { event: 'gornilo.cycle_requested', requestedAt, queue, source: 'keeper' },
+      payload: {
+        event: 'gornilo.cycle_requested',
+        requestedAt,
+        queue,
+        source: 'keeper',
+        corrections: (state.corrections || []).slice(-50),
+      },
     });
   }
   if (!woke) {

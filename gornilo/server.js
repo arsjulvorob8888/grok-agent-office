@@ -10,7 +10,7 @@ const { sanitizeSettings, newId, clipText } = require('./lib/defaults');
 const { presentState } = require('./lib/view');
 const { createLlm, llmStatus, maxCalls } = require('./lib/llm');
 const { runCycle } = require('./lib/pipeline');
-const { buildPackage, applyResult, moveToSlag, patchPitch, MOVE_LABEL, HttpError } = require('./lib/brain');
+const { buildPackage, applyResult, moveToSlag, patchPitch, rememberCorrection, MOVE_LABEL, HttpError } = require('./lib/brain');
 const { advanceKeeper, bumpCycleCount } = require('./lib/keeper');
 const { brainHours, nextRunAt, formatMskHour, acceptanceMessage, alreadyMessage, thinkingMessage } = require('./lib/schedule');
 const { webhookConfig, postWebhook, DEBOUNCE_MS } = require('./lib/webhook');
@@ -198,7 +198,12 @@ async function createApp(options = {}) {
         secret: hook.secret,
         signingSecret: hook.signingSecret,
         mode: hook.mode,
-        payload: { event: 'gornilo.cycle_requested', requestedAt, queue },
+        payload: {
+          event: 'gornilo.cycle_requested',
+          requestedAt,
+          queue,
+          corrections: (store.read().corrections || []).slice(-50),
+        },
         fetchImpl: options.webhookFetch || options.fetchImpl,
       });
       if (woke) {
@@ -379,6 +384,7 @@ async function createApp(options = {}) {
         const label = MOVE_LABEL[parsed.decision];
         if (!label) throw new HttpError(400, 'Решение: queue, ready, puzzle, later, rework, slag или archive.');
         const comment = clipText(parsed.comment, 1000);
+        const why = clipText(parsed.why, 200);
         if ((parsed.decision === 'rework' || parsed.decision === 'slag') && !comment) {
           throw new HttpError(400, 'Нужна пометка: зачем переделка или шлак.');
         }
@@ -386,6 +392,7 @@ async function createApp(options = {}) {
         await store.update((draft) => {
           idea = draft.ideas.find((item) => item.id === parsed.id && item.status !== 'archive');
           if (!idea) return;
+          rememberCorrection(draft, idea, parsed.decision, why);
           const at = new Date().toISOString();
           idea.status = parsed.decision;
           idea.decision = label;

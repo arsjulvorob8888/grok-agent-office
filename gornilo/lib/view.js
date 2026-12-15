@@ -72,6 +72,7 @@ function presentState(state, extra) {
     progress: { decided, total: decided + queue.length },
     events: Array.isArray(state.events) ? state.events.slice(-80) : [],
     notes: Array.isArray(state.notes) ? state.notes : [],
+    corrections: Array.isArray(state.corrections) ? state.corrections.slice(-50) : [],
   };
 }
 

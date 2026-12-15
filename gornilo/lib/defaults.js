@@ -89,6 +89,7 @@ function defaultState() {
     ideas: [],
     notes: [],
     events: [],
+    corrections: [],
     meta: {
       ticks: 0,
       lastAt: null,
@@ -202,6 +203,21 @@ function normalizeState(input) {
   state.ideas = Array.isArray(input.ideas) ? input.ideas.slice(-500) : [];
   state.notes = Array.isArray(input.notes) ? input.notes.slice(-100) : [];
   state.events = Array.isArray(input.events) ? input.events.slice(-200) : [];
+  state.corrections = (Array.isArray(input.corrections) ? input.corrections : []).slice(-50).map((row) => {
+    if (!row || typeof row !== 'object') return null;
+    const pitchId = clipText(row.pitchId, 80);
+    const from = clipText(row.from, 40);
+    const to = clipText(row.to, 40);
+    if (!pitchId || !from || !to) return null;
+    return {
+      pitchId,
+      title: clipText(row.title, 140),
+      from,
+      to,
+      comment: clipText(row.comment, 200),
+      at: typeof row.at === 'string' ? row.at : '',
+    };
+  }).filter(Boolean);
   const meta = input.meta && typeof input.meta === 'object' ? input.meta : {};
   state.meta.ticks = Number.isFinite(meta.ticks) ? meta.ticks : 0;
   state.meta.lastAt = typeof meta.lastAt === 'string' ? meta.lastAt : null;

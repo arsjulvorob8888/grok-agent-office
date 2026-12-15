@@ -6,7 +6,27 @@
 
 Сначала `GET /api/brain/next`. Потом один `POST /api/brain/result` с тем же `cycleId`. Повтор того же пакета отвечает `409`.
 
-Кнопка «Запустить цикл» без ключа нейросети оставляет заявку (`cycle.requestedAt`). Если задан `BRAIN_WEBHOOK_URL` (только https) и секрет, сервер сразу делает `POST` на этот адрес. Тело одно и то же: `{"event":"gornilo.cycle_requested","requestedAt","queue"}`, и подписывается именно эта строка `JSON.stringify`.
+Кнопка «Запустить цикл» без ключа нейросети оставляет заявку (`cycle.requestedAt`). Если задан `BRAIN_WEBHOOK_URL` (только https) и секрет, сервер сразу делает `POST` на этот адрес. Тело одно и то же, и подписывается именно эта строка `JSON.stringify`:
+
+```json
+{
+  "event": "gornilo.cycle_requested",
+  "requestedAt": "2026-12-15T17:00:00.000Z",
+  "queue": 3,
+  "corrections": [
+    {
+      "pitchId": "g_abc",
+      "title": "Название идеи",
+      "from": "ready",
+      "to": "later",
+      "comment": "почему хозяин переложил, или пустая строка",
+      "at": "2026-12-15T17:05:00.000Z"
+    }
+  ]
+}
+```
+
+`corrections` — последние 50 переносов идей, которые разложил мозг (`decidedBy` был `brain`). Поле `comment` — необязательное «почему?». У сторожа в теле ещё есть `source: "keeper"`. Тот же массив есть в `GET /api/brain/next` и в `GET /api/state`.
 
 Подпись, если задан `BRAIN_WEBHOOK_SIGNING_SECRET`: ключ HMAC — сама строка секрета, без перевода из hex. `t` — unix-секунды, `sig = hex(HMAC-SHA256(secret, t + "." + body))`, заголовок `X-Gornilo-Signature: t=<t>,v1=<sig>`. Заголовка `Authorization` нет.
 
@@ -34,6 +54,7 @@
 | `taste` | последние решения хозяина |
 | `tasteText` | тот же вкус одной строкой для промпта |
 | `knownTitles` | названия живых и архивных идей. Близкие к ним не присылать |
+| `corrections` | последние 50 поправок хозяина к раскладке мозга: `pitchId`, `title`, `from`, `to`, `comment`, `at` |
 
 Входы не сужаются лестницей. Лестница действует только на скрещивание.
 

@@ -371,6 +371,8 @@
       write('c-i2', 'нет данных');
       write('c-i3', 'нет данных');
       paintScores(null);
+      const why = $('live-why');
+      if (why) why.hidden = true;
       return;
     }
     const inputs = list(idea.inputs);
@@ -405,6 +407,8 @@
     const head = document.querySelector('#card h4');
     if (head && head.firstChild) head.firstChild.textContent = 'КАРТОЧКА ИДЕИ · ЖИВАЯ ';
     paintScores(idea);
+    const why = $('live-why');
+    if (why) why.hidden = idea.decidedBy !== 'brain';
   }
 
   function paintChrome() {
@@ -474,6 +478,7 @@
       ${fields}
       <label style="display:block;margin-top:8px">Ссылки, по одной в строке<textarea data-field="links" style="width:100%;min-height:52px;background:#0d1a1e;color:#eaf7f8;border:1px solid rgba(62,230,216,.35);padding:8px">${esc(links)}</textarea></label>
       <label style="display:block;margin-top:8px">Комментарий<textarea data-field="comment" style="width:100%;min-height:52px;background:#0d1a1e;color:#eaf7f8;border:1px solid rgba(62,230,216,.35);padding:8px">${esc(idea.comment || '')}</textarea></label>
+      ${idea.decidedBy === 'brain' ? '<label style="display:block;margin-top:8px">почему?<input data-why placeholder="можно пропустить" style="width:100%;background:#0d1a1e;color:#eaf7f8;border:1px solid rgba(62,230,216,.35);padding:8px"></label>' : ''}
       <p><button type="button" data-save="${esc(idea.id)}">Сохранить</button></p>
       <div style="display:flex;flex-wrap:wrap;gap:6px">${moves}</div>`;
   }
@@ -498,11 +503,12 @@
 
   async function moveWork(id, decision, root) {
     const comment = (root.querySelector('[data-field="comment"]') || {}).value || '';
+    const why = (root.querySelector('[data-why]') || {}).value || '';
     if ((decision === 'rework' || decision === 'slag') && !comment.trim()) {
       showToast('Ошибка. Напиши, зачем переделка или шлак.', 'bad');
       return;
     }
-    await live.decide(id, decision, comment);
+    await live.decide(id, decision, comment, why);
     showToast('Принято. Идея перенесена', 'ok');
     await refresh();
     const idea = allIdeas().find((item) => item.id === id);
@@ -837,6 +843,14 @@
       const stage = $('stage');
       if (stage) stage.appendChild(badge);
     }
+    if ($('c-dec') && !$('live-why')) {
+      const why = document.createElement('input');
+      why.id = 'live-why';
+      why.placeholder = 'почему? можно пропустить';
+      why.hidden = true;
+      why.style.cssText = 'width:100%;margin-top:6px;background:#0d1a1e;color:#eaf7f8;border:1px solid rgba(62,230,216,.35);border-radius:3px;padding:8px';
+      $('c-dec').appendChild(why);
+    }
     if ($('c-dec') && !$('live-comment')) {
       const box = document.createElement('textarea');
       box.id = 'live-comment';
@@ -958,7 +972,8 @@
       const decision = MAP_DEC[code];
       if (!idea || !decision) return;
       const comment = ($('live-comment') || {}).value || '';
-      live.decide(idea.id, decision, comment).then(refresh).catch((error) => showToast(`Ошибка. ${error.message}`, 'bad'));
+      const why = ($('live-why') || {}).value || '';
+      live.decide(idea.id, decision, comment, why).then(refresh).catch((error) => showToast(`Ошибка. ${error.message}`, 'bad'));
     };
   }
 

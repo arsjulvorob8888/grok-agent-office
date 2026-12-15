@@ -729,3 +729,70 @@ test('три ошибки подряд выключают Горнило, зав
     await app.close();
   }
 });
+
+test('перенос идеи мозга пишется в corrections и уходит в вебхук', async () => {
+  const calls = [];
+  const app = await createApp({
+    databaseUrl: '',
+    dataFile: tmpFile(),
+    token: 'test-token',
+    replayDelay: 0,
+    keeperMs: 60 * 60 * 1000,
+    webhookUrl: 'https://brain.example/hook',
+    webhookSigningSecret: 'sign-secret',
+    webhookFetch: async (url, opts) => {
+      calls.push(JSON.parse(opts.body));
+      return { status: 200 };
+    },
+    fetchImpl: async () => fakeFetch(),
+    llm: { configured: false, model: null, message: 'нет ключа нейросети' },
+  });
+  const port = await listen(app.server);
+  try {
+    const pack = await request(port, 'GET', '/api/brain/next', null, 'test-token');
+    const body = cycleBody(pack.json.cycleId);
+    body.verdicts[0].verdict = 'ready';
+    body.verdicts[0].reason = 'Законченная идея, самостоятельный проект для резюме.';
+    assert.equal((await request(port, 'POST', '/api/brain/result', body, 'test-token')).status, 200);
+    const idea = (await request(port, 'GET', '/api/state')).json.folders.ready.find((item) => item.title === 'Карьерный ход из статьи');
+    assert.equal(idea.decidedBy, 'brain');
+    const moved = await request(port, 'POST', '/api/decisions', {
+      id: idea.id,
+      decision: 'later',
+      why: 'не сейчас',
+    }, 'test-token');
+    assert.equal(moved.status, 200);
+    const after = await request(port, 'GET', '/api/state');
+    assert.equal(after.json.corrections.length, 1);
+    assert.deepEqual({
+      pitchId: after.json.corrections[0].pitchId,
+      title: after.json.corrections[0].title,
+      from: after.json.corrections[0].from,
+      to: after.json.corrections[0].to,
+      comment: after.json.corrections[0].comment,
+    }, {
+      pitchId: idea.id,
+      title: 'Карьерный ход из статьи',
+      from: 'ready',
+      to: 'later',
+      comment: 'не сейчас',
+    });
+    const next = await request(port, 'GET', '/api/brain/next', null, 'test-token');
+    assert.equal(next.json.corrections[0].comment, 'не сейчас');
+    const again = await request(port, 'POST', '/api/decisions', {
+      id: idea.id,
+      decision: 'puzzle',
+      why: 'это уже решение хозяина',
+    }, 'test-token');
+    assert.equal(again.status, 200);
+    assert.equal((await request(port, 'GET', '/api/state')).json.corrections.length, 1);
+    calls.length = 0;
+    assert.equal((await request(port, 'POST', '/api/cycle', {}, 'test-token')).status, 200);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].event, 'gornilo.cycle_requested');
+    assert.equal(calls[0].corrections[0].to, 'later');
+    assert.equal(calls[0].corrections[0].comment, 'не сейчас');
+  } finally {
+    await app.close();
+  }
+});

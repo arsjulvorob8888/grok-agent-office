@@ -294,6 +294,7 @@ function renderQueue() {
     <p class="mono">решено ${progress.decided} из ${progress.total}</p>
     <div class="pitch">${pitchHtml(idea)}</div>
     <textarea id="comment" placeholder="Комментарий к решению"></textarea>
+    ${idea.decidedBy === 'brain' ? '<input id="why" data-why placeholder="почему? можно пропустить">' : ''}
     <div class="actions">${DECISIONS.map(([id, label, cls], index) => `<button type="button" class="${cls}" data-decide="${id}">${index + 1}. ${label}</button>`).join('')}</div>
     <p><button type="button" class="ghost" id="next">Следующая</button> <span class="muted">${queueIndex + 1} / ${queue.length}. Клавиши 1–5 и N.</span></p>`;
 }
@@ -413,6 +414,7 @@ function openIdea(id) {
     <label>Ссылки, по одной в строке<textarea data-field="links">${esc(links)}</textarea></label>
     <label>Комментарий<textarea data-field="comment">${esc(idea.comment || '')}</textarea></label>
     ${idea.reason ? `<p><b>Причина.</b> ${esc(idea.reason)}</p>` : ''}
+    ${idea.decidedBy === 'brain' ? '<label>почему?<input id="why" data-why placeholder="можно пропустить"></label>' : ''}
     <p><button type="button" id="save-idea" data-id="${esc(idea.id)}">Сохранить</button></p>
     <div class="actions">${MOVES.map(([key, label, cls]) => `<button type="button" class="${cls}" data-decide="${key}" data-id="${esc(idea.id)}">${label}</button>`).join('')}</div>`);
 }
@@ -450,9 +452,10 @@ document.body.addEventListener('click', (event) => {
     const id = target.dataset.id || (state.queue[queueIndex] && state.queue[queueIndex].id);
     const commentNode = document.querySelector('[data-field="comment"]') || document.getElementById('comment');
     const comment = (commentNode || {}).value || '';
+    const why = (document.querySelector('[data-why]') || {}).value || '';
     if (!id) return;
     guarded(async () => {
-      await live.decide(id, target.dataset.decide, comment);
+      await live.decide(id, target.dataset.decide, comment, why);
       closeModal();
       await refresh();
     });
@@ -544,7 +547,8 @@ document.addEventListener('keydown', (event) => {
   if (index >= 0) {
     const idea = state.queue[queueIndex];
     const comment = (document.getElementById('comment') || {}).value || '';
-    guarded(async () => { await live.decide(idea.id, DECISIONS[index][0], comment); await refresh(); });
+    const why = (document.querySelector('[data-why]') || {}).value || '';
+    guarded(async () => { await live.decide(idea.id, DECISIONS[index][0], comment, why); await refresh(); });
   }
   if (event.key === 'n' || event.key === 'N') {
     queueIndex = (queueIndex + 1) % state.queue.length;
