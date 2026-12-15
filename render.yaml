@@ -23,3 +23,28 @@ services:
         sync: false
       - key: WEBHOOK_SECRETS_KEY
         sync: false
+
+  # Горнило — отдельный бесплатный сервис. Поля Кремля выше не менять.
+  # Регион после создания не сменить. Секреты в файл не пишутся.
+  - type: web
+    name: gornilo
+    runtime: node
+    plan: free
+    region: frankfurt
+    rootDir: gornilo
+    buildCommand: npm ci
+    startCommand: node server.js
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: GROK_WEBHOOK_URL
+        sync: false
+      - key: GROK_WEBHOOK_KEY
+        sync: false
+      - key: CLOUDRU_API_KEY
+        sync: false
+      - key: CLOUDRU_SECRET
+        sync: false
+      - key: CODEX_CLI_URL
+        sync: false
