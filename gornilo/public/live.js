@@ -67,6 +67,7 @@
       saveSettings: (settings) => send('PUT', '/api/settings', { settings }),
       runCycle: () => send('POST', '/api/cycle', {}),
       addNote: (text) => send('POST', '/api/notes', { text }),
+      addSeed: (text) => send('POST', '/api/seeds', { text }),
       deleteNote: (id) => send('DELETE', `/api/notes/${encodeURIComponent(id)}`),
       decide: (id, decision, comment, why) => send('POST', '/api/decisions', { id, decision, comment: comment || '', why: why || '' }),
       patchPitch: (id, body) => send('PATCH', `/api/pitch/${encodeURIComponent(id)}`, body),

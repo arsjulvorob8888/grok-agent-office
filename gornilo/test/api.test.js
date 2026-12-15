@@ -730,6 +730,52 @@ test('три ошибки подряд выключают Горнило, зав
   }
 });
 
+test('искра хозяина пишется в базу и будит вебхук с ownerSeeds', async () => {
+  const calls = [];
+  const app = await createApp({
+    databaseUrl: '',
+    dataFile: tmpFile(),
+    token: 'test-token',
+    replayDelay: 0,
+    keeperMs: 60 * 60 * 1000,
+    webhookUrl: 'https://brain.example/hook',
+    webhookSigningSecret: 'sign-secret',
+    webhookFetch: async (url, opts) => {
+      calls.push(JSON.parse(opts.body));
+      return { status: 200 };
+    },
+    fetchImpl: async () => fakeFetch(),
+    llm: { configured: false, model: null, message: 'нет ключа нейросети' },
+  });
+  const port = await listen(app.server);
+  try {
+    const denied = await request(port, 'POST', '/api/seeds', { text: 'тихое зерно' });
+    assert.equal(denied.status, 401);
+    const posted = await request(port, 'POST', '/api/seeds', { text: 'Своя искра про резюме' }, 'test-token');
+    assert.equal(posted.status, 201);
+    assert.equal(posted.json.woke, true);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].source, 'seed');
+    assert.equal(calls[0].ownerSeeds[0].text, 'Своя искра про резюме');
+    assert.equal(calls[0].ownerSeeds[0].from, 'owner');
+    const state = await request(port, 'GET', '/api/state');
+    assert.equal(state.json.notes[0].fromOwner, true);
+    assert.equal(state.json.queue[0].fromOwner, true);
+    assert.equal(state.json.queue[0].grainStage, 'в синтезе');
+    assert.match(state.json.events.at(-1).message, /Хозяин вбросил зерно: Своя искра про резюме/);
+    const second = await request(port, 'POST', '/api/seeds', { text: 'Второе зерно пока цикл идёт' }, 'test-token');
+    assert.equal(second.json.queued, true);
+    assert.equal(calls.length, 1);
+    const waiting = await request(port, 'GET', '/api/state');
+    assert.equal(waiting.json.ownerSeeds[0].text, 'Второе зерно пока цикл идёт');
+    const pack = await request(port, 'GET', '/api/brain/next', null, 'test-token');
+    assert.equal(pack.json.ownerSeeds[0].text, 'Второе зерно пока цикл идёт');
+    assert.equal(pack.json.ownerSeeds.some((row) => row.text === 'Своя искра про резюме'), true);
+  } finally {
+    await app.close();
+  }
+});
+
 test('перенос идеи мозга пишется в corrections и уходит в вебхук', async () => {
   const calls = [];
   const app = await createApp({

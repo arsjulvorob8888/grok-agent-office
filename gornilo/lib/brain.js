@@ -101,6 +101,15 @@ function improvesText(idea) {
   return (idea && idea.improves || []).map((item) => item.text || item.id).filter(Boolean).join(', ');
 }
 
+function pendingOwnerSeeds(state) {
+  return (state && state.ownerSeeds || []).filter((row) => row && row.id && !row.consumedAt).slice(0, 20).map((row) => ({
+    id: row.id,
+    text: row.text || '',
+    at: row.at || '',
+    from: 'owner',
+  }));
+}
+
 function ownerLocked(idea) {
   if (!idea || idea.status === 'archive') return false;
   if (idea.status === 'rework') return false;
@@ -216,6 +225,10 @@ async function buildPackage({ store, fetchImpl }) {
     draft.meta.thinking = false;
     draft.meta.lastWebhookAt = null;
     draft.meta.lastBrainAt = new Date().toISOString();
+    const taken = new Date().toISOString();
+    (draft.ownerSeeds || []).forEach((row) => {
+      if (row && !row.consumedAt) row.consumedAt = taken;
+    });
   });
   return {
     ok: true,
@@ -231,6 +244,7 @@ async function buildPackage({ store, fetchImpl }) {
     loopBack,
     rework,
     ownerNotes,
+    ownerSeeds: pendingOwnerSeeds(state),
     corrections: Array.isArray(state.corrections) ? state.corrections.slice(-50) : [],
     taste,
     tasteText,
@@ -693,6 +707,7 @@ module.exports = {
   MOVE_LABEL,
   HttpError,
   buildPackage,
+  pendingOwnerSeeds,
   applyResult,
   rememberCorrection,
   moveToSlag,

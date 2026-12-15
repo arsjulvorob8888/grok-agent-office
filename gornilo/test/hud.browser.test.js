@@ -309,6 +309,14 @@ test('HUD: правка, перезагрузка, перенос и откат'
     assert.match(await fold.innerText(), /ЖДУТ ТВОЕГО РЕШЕНИЯ/);
     assert.equal(await fold.locator('.fn').getAttribute('title'), 'идеи, по которым мозгу нужен твой ответ');
     assert.equal(await page.locator('#gx-ov .gx-fold .fs').count(), 0);
+    await page.click('#gx-ov .gx-fold .fn');
+    await page.waitForSelector('#dlg .g-card');
+    const cardTitle = await page.locator('#dlg .g-card b').first().innerText();
+    await page.click('#dlg .g-card');
+    await page.waitForSelector('#gx-pg h3');
+    assert.equal(await page.locator('#gx-pg h3').innerText(), cardTitle);
+    await page.click('#gx-pg .pg-x');
+    await page.click('#dlg-x');
     await page.click('#gx-ov .gx-fold .ft');
     await page.waitForSelector('#gx-pg [data-field="title"]');
     await page.click('#gx-pg .pg-x');
@@ -472,5 +480,92 @@ test('боевой HUD: правка переживает перезагрузк
     }
     await page.screenshot({ path: path.join(shotDir, 'gornilo-off.png') }).catch(() => {});
     await browser.close();
+  }
+});
+
+function boxesOverlap(left, right) {
+  const gap = 1;
+  return left.x < right.x + right.width - gap
+    && left.x + left.width > right.x + gap
+    && left.y < right.y + right.height - gap
+    && left.y + left.height > right.y + gap;
+}
+
+test('метрики читаются и не наезжают на 1280 и 390', async (t) => {
+  if (!chromium || !chromePath()) {
+    t.skip('нет Chrome или playwright-core');
+    return;
+  }
+  const app = await createApp({
+    databaseUrl: '',
+    dataFile: tmpFile(),
+    token: 'test-token',
+    replayDelay: 0,
+    keeperMs: 60 * 60 * 1000,
+    llm: { configured: false, model: null, message: 'нет ключа нейросети' },
+  });
+  await app.store.update((draft) => {
+    draft.ideas.push(idea('live-pitch', 'queue', 'Живой питч про резюме', 'science', '', 'Только карьера DevOps'));
+    draft.settings.enabled = false;
+  });
+  const port = await new Promise((resolve, reject) => {
+    app.server.once('error', reject);
+    app.server.listen(0, '127.0.0.1', () => resolve(app.server.address().port));
+  });
+  const browser = await chromium.launch({
+    executablePath: chromePath(),
+    headless: true,
+    args: ['--no-sandbox', '--disable-dev-shm-usage'],
+  });
+  try {
+    const page = await browser.newPage();
+    await page.addInitScript(() => {
+      localStorage.setItem('gornilo-token', 'test-token');
+      localStorage.setItem('gornilo-help-seen', '1');
+    });
+    fs.mkdirSync('/opt/cursor/artifacts', { recursive: true });
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => {
+        const node = document.getElementById('k-fc');
+        return node && node.textContent && node.textContent !== '—' && node.textContent !== 'нет данных';
+      });
+      const tiles = await page.locator('#gx .gx-kpi').evaluateAll((nodes) => nodes.filter((node) => node.offsetParent).map((node) => {
+        const box = node.getBoundingClientRect();
+        const caption = node.querySelector('i');
+        const cap = caption ? caption.getBoundingClientRect() : null;
+        return {
+          text: node.innerText.replace(/\s+/g, ' ').trim(),
+          box: { x: box.x, y: box.y, width: box.width, height: box.height },
+          caption: cap ? { x: cap.x, y: cap.y, width: cap.width, height: cap.height } : null,
+        };
+      }));
+      assert.ok(tiles.length >= 6, `плиток ${tiles.length} на ${width}`);
+      tiles.forEach((tile) => {
+        assert.ok(tile.box.width >= 110, `${tile.text} узкая на ${width}`);
+        assert.equal(tile.text.includes('—'), false, tile.text);
+        if (!tile.caption) return;
+        assert.ok(tile.caption.x >= tile.box.x - 1 && tile.caption.x + tile.caption.width <= tile.box.x + tile.box.width + 1, tile.text);
+        assert.ok(tile.caption.y >= tile.box.y - 1 && tile.caption.y + tile.caption.height <= tile.box.y + tile.box.height + 1, tile.text);
+      });
+      for (let i = 0; i < tiles.length; i += 1) {
+        for (let j = i + 1; j < tiles.length; j += 1) {
+          assert.equal(boxesOverlap(tiles[i].box, tiles[j].box), false, `${tiles[i].text} / ${tiles[j].text} на ${width}`);
+        }
+      }
+      await page.screenshot({ path: `/opt/cursor/artifacts/gornilo-kpis-${width}.png`, fullPage: false });
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.click('#b-itog');
+    await page.waitForSelector('#itog-line');
+    const header = await page.locator('#bg-wait').innerText();
+    const line = await page.locator('#itog-line').innerText();
+    assert.match(line, new RegExp(`ждут решения: ${header.trim()}`));
+    assert.equal((await page.locator('body').innerText()).includes('демо'), false);
+    await page.screenshot({ path: '/opt/cursor/artifacts/gornilo-itog.png', fullPage: false });
+  } finally {
+    await browser.close();
+    await app.close();
   }
 });
