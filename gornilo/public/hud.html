@@ -2407,7 +2407,7 @@ function openCfg(){var d=$('dlg'),j=JSON.stringify(cfgObj(),null,1);d.innerHTML=
  $('cfg-rs').onclick=function(){if(confirm('Сбросить входы и лестницу к исходным?')){localStorage.removeItem(CFGK);location.reload()}};
  $('dlg-x').onclick=closeDlg}
 function moveLvl(a,b){if(b<0||b>=LVL.length||a===b)return;var x=LVL.splice(a,1)[0];LVL.splice(b,0,x);saveCfg();renderPult()}
-function renderLad(){var lad=$('lad');lad.innerHTML='';var cur=-1;LVL.forEach(function(L,pos){if(F.own?(L.k<0&&L.n===F.own):L.k===F.lv)cur=pos});
+function renderLad(){if(window.GorniloLiveMode)return;var lad=$('lad');lad.innerHTML='';var cur=-1;LVL.forEach(function(L,pos){if(F.own?(L.k<0&&L.n===F.own):L.k===F.lv)cur=pos});
  LVL.forEach(function(L,pos){var li=el('li',(pos===cur?'on':(cur>=0&&pos<cur?'past':''))+(LADED?' ed':''),'');li.dataset.i=pos+1;
   if(LADED){li.draggable=true;li.innerHTML='<span class="dr" title="Перетащите, чтобы поменять местами">⋮⋮</span><input value="'+esc(L.n)+'" data-lr="'+pos+'" aria-label="Название уровня"><button type="button" data-lu="'+pos+'" title="Выше">▲</button><button type="button" data-ld="'+pos+'" title="Ниже">▼</button><button type="button" data-lx="'+pos+'" title="Удалить уровень">🗑</button>';
    li.ondragstart=function(e){e.dataTransfer.setData('text/plain',String(pos))};li.ondragover=function(e){e.preventDefault()};li.ondrop=function(e){e.preventDefault();moveLvl(+e.dataTransfer.getData('text/plain'),pos)}}

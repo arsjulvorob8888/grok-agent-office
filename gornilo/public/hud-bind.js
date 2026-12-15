@@ -71,7 +71,7 @@
     return toast;
   }
 
-  function showUndo(text, action) {
+  function showUndo(text, action, ms) {
     const toast = showToast(text, 'ok');
     const line = $('live-toast-text');
     const button = document.createElement('button');
@@ -87,7 +87,7 @@
       action().catch((error) => showToast(`Ошибка. ${error.message}`, 'bad'));
     };
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { toast.hidden = true; }, 30000);
+    toastTimer = setTimeout(() => { toast.hidden = true; }, ms || 30000);
   }
 
   function mskStamp(iso) {
@@ -185,7 +185,7 @@
       if (!FOLD_NAME[index]) return;
       const ideas = groups[index] || [];
       const key = ['queue', 'ready', 'puzzle', 'later'][index];
-      node.innerHTML = foldHtml(FOLD_NAME[index], ideas, FOLDER_HINT[key], key === 'queue');
+      node.innerHTML = foldHtml(FOLD_NAME[index], ideas, FOLDER_HINT[key], true);
       node.removeAttribute('title');
       node.dataset.count = String(ideas.length);
       node.dataset.liveFolder = ['queue', 'ready', 'puzzle', 'later'][index];
@@ -476,7 +476,7 @@
     paintQuestions();
     paintLink();
     const replay = $('live-replay');
-    if (replay) replay.hidden = !replaying || !gorniloOn();
+    if (replay) replay.hidden = true;
     applyScene();
   }
 
@@ -492,6 +492,29 @@
     paintSwitch();
     paintKpis();
     paintAsk();
+    showIdeasOnce();
+  }
+
+  const shownIdeas = new Set();
+
+  function showIdeasOnce() {
+    if (!window.GorniloHudApi || !window.GorniloHudApi.spawnSeed) return;
+    allIdeas().slice(0, 16).forEach((idea) => {
+      if (!idea || !idea.id || shownIdeas.has(idea.id)) return;
+      shownIdeas.add(idea.id);
+      const actor = actorFromIdea(idea);
+      window.GorniloHudApi.spawnSeed({
+        live: 1,
+        txt: actor.title,
+        src: actor.lane,
+        fate: actor.fate === 'archive' ? 'queue' : actor.fate,
+        reason: actor.reason,
+        color: actor.color,
+        srcName: actor.srcName,
+        id: actor.id,
+        dur: 40,
+      });
+    });
   }
 
   let askHtml = '';
@@ -504,6 +527,8 @@
       theme: ask.theme || '',
       task: ask.task || '',
       question: ask.question || '',
+      direction: ask.direction || '',
+      picks: Array.isArray(ask.picks) ? ask.picks : [],
     };
   }
 
@@ -546,12 +571,82 @@
       [6, 'Мини-вопрос', ask.question || (pendingQ ? 'мозг формулирует задачу…' : '')],
     ];
     const html = steps.map(([level, name, text]) => {
-      const cls = level === ask.level ? 'on' : (level < ask.level ? 'past' : '');
-      return `<li class="${cls}" data-i="${level}"><b>${esc(name)}</b>${text ? `<small>${esc(text)}</small>` : ''}</li>`;
+      const cls = level === ask.level ? 'on' : '';
+      return `<li class="${cls}" data-ask="${level}" data-i="${level}"><b>${esc(name)}</b>${text ? `<small>${esc(text)}</small>` : ''}</li>`;
     }).join('');
-    if (lad.innerHTML === html) return;
-    askHtml = html;
-    lad.innerHTML = html;
+    if (lad.innerHTML !== html) {
+      askHtml = html;
+      lad.innerHTML = html;
+    }
+    paintAskDetail(ask);
+  }
+
+  function paintAskDetail(ask) {
+    const lad = $('lad');
+    if (!lad) return;
+    let more = $('g-ask-more');
+    if (!more) {
+      more = document.createElement('div');
+      more.id = 'g-ask-more';
+      lad.insertAdjacentElement('afterend', more);
+    }
+    if (more.contains(document.activeElement)) return;
+    const items = (state && state.settings && state.settings.ladder) || [];
+    let body = '';
+    if (ask.level === 2) {
+      body = items.map((item) => `<label class="g-pick"><input type="checkbox" data-pick="${esc(item.title)}" ${(ask.picks || []).includes(item.title) ? 'checked' : ''}> ${esc(item.title)}</label>`).join('');
+    } else if (ask.level === 3) {
+      body = items.map((item) => `<label class="g-pick"><input type="radio" name="g-dir" data-dir="${esc(item.title)}" ${ask.direction === item.title ? 'checked' : ''}> ${esc(item.title)}</label>`).join('');
+    } else if (ask.level === 4) {
+      body = `<label>Тема<textarea id="g-ask-theme" rows="2">${esc(ask.theme || '')}</textarea></label>`;
+    } else if (ask.level === 5) {
+      body = `<label>Задача<textarea id="g-ask-task" rows="2">${esc(ask.task || '')}</textarea></label>`;
+    } else if (ask.level === 6) {
+      body = `<label>Вопрос<textarea id="g-ask-question" rows="2">${esc(ask.question || '')}</textarea></label>`;
+    } else {
+      body = '<p class="g-pick">Поток поровну. Входы лестница не сужает.</p>';
+    }
+    more.innerHTML = `${body}<p id="g-ask-err"></p>`;
+    more.querySelectorAll('[data-pick]').forEach((input) => {
+      input.addEventListener('change', () => {
+        const picks = [...more.querySelectorAll('[data-pick]:checked')].map((node) => node.getAttribute('data-pick'));
+        saveAsk({ ...currentAsk(), picks });
+      });
+    });
+    more.querySelectorAll('[data-dir]').forEach((input) => {
+      input.addEventListener('change', () => saveAsk({ ...currentAsk(), direction: input.getAttribute('data-dir') }));
+    });
+    const theme = $('g-ask-theme');
+    const task = $('g-ask-task');
+    const question = $('g-ask-question');
+    if (theme) theme.addEventListener('change', () => saveAsk({ ...currentAsk(), theme: theme.value.trim() }));
+    if (task) task.addEventListener('change', () => saveAsk({ ...currentAsk(), task: task.value.trim() }));
+    if (question) question.addEventListener('change', () => saveAsk({ ...currentAsk(), question: question.value.trim() }));
+  }
+
+  async function saveAsk(next) {
+    if (!state) return;
+    const previous = currentAsk();
+    state.settings.ask = next;
+    paintAsk();
+    const err = $('g-ask-err');
+    try {
+      const settings = structuredClone(state.settings);
+      settings.ask = next;
+      await live.saveSettings(settings);
+      if (err) err.textContent = '';
+      await refresh();
+    } catch (error) {
+      state.settings.ask = previous;
+      paintAsk();
+      const node = $('g-ask-err');
+      if (node) node.textContent = ownerHint(error);
+    }
+  }
+
+  function chooseLevel(level) {
+    const ask = currentAsk();
+    saveAsk({ ...ask, level });
   }
 
   function bindNarrow() {
@@ -564,6 +659,17 @@
       if (event.key === 'Enter' && !event.ctrlKey) event.stopPropagation();
     }, true);
     field.addEventListener('input', () => { field.title = field.value || 'Полный текст темы. Лестница сужает только вопрос, входы не трогает.'; });
+    const lad = $('lad');
+    if (lad && !lad.dataset.askBound) {
+      lad.dataset.askBound = '1';
+      lad.addEventListener('click', (event) => {
+        const row = event.target.closest && event.target.closest('[data-ask]');
+        if (!row || event.target.closest('input, textarea, label.g-pick')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        chooseLevel(Number(row.getAttribute('data-ask')));
+      });
+    }
     button.onclick = async () => {
       const text = field.value.trim();
       if (!text || !state) return;
@@ -944,6 +1050,59 @@
     if (close) close.onclick = () => dlg.classList.remove('on');
   }
 
+  function quickMoves(idea) {
+    const actions = [
+      ['ready', 'Готовые'],
+      ['puzzle', 'Пазлы'],
+      ['rework', 'На доработку'],
+      ['later', 'Отложено'],
+      ['slag', 'Шлак'],
+      ['archive', 'Удалить'],
+    ];
+    const buttons = actions.filter(([id]) => id !== idea.status).map(([id, label]) => (
+      `<button type="button" class="g-qbtn q-${id}" data-quick="${id}" data-id="${esc(idea.id)}">${label}</button>`
+    )).join('');
+    return `<span class="g-quick">${buttons}</span><span class="g-qerr" hidden></span>`;
+  }
+
+  function ideasOfKind(kind) {
+    if (kind === 'queue') return list(state && state.queue);
+    if (kind === 'archive') return list(state && state.archive);
+    return list(folders()[kind]);
+  }
+
+  async function quickMove(button) {
+    const id = button.getAttribute('data-id');
+    const decision = button.getAttribute('data-quick');
+    const card = button.closest('.g-card');
+    const err = card && card.querySelector('.g-qerr');
+    button.disabled = true;
+    const before = allIdeas().find((item) => item.id === id);
+    const from = before ? before.status : 'queue';
+    const comment = decision === 'slag' ? ((before && (before.reason || before.comment)) || 'в шлак') : '';
+    try {
+      await live.decide(id, decision, comment, '');
+      if (card) card.classList.add('g-leave');
+      const text = decision === 'archive' ? 'Идея убрана в архив ·' : `Перенесено в ${MOVE_NAME[decision] || decision} ·`;
+      showUndo(text, async () => {
+        const back = from === 'slag' ? ((before && (before.reason || before.comment)) || 'возврат') : '';
+        await live.decide(id, from, back, '');
+        await refresh();
+        if (listContext) openList(listContext.title, ideasOfKind(listContext.kind), listContext.kind);
+        showToast('Возвращено на место', 'ok');
+      }, 8000);
+      await new Promise((resolve) => setTimeout(resolve, 280));
+      await refresh();
+      if (listContext) openList(listContext.title, ideasOfKind(listContext.kind), listContext.kind);
+    } catch (error) {
+      button.disabled = false;
+      if (err) {
+        err.hidden = false;
+        err.textContent = ownerHint(error);
+      } else showToast(ownerHint(error), 'bad');
+    }
+  }
+
   function ideaCards(ideas, kind) {
     const sorted = sortIdeas(ideas);
     browseIds = sorted.map((idea) => idea.id);
@@ -952,7 +1111,7 @@
       const avg = scoreAvg(idea);
       const extra = kind === 'puzzle' ? improvesLine(idea) : kind === 'rework' ? (idea.missing || '') : kind === 'slag' ? (idea.reason || '') : '';
       const extraLabel = kind === 'puzzle' ? 'улучшает' : kind === 'rework' ? 'не хватает' : kind === 'slag' ? 'причина' : '';
-      return `<button type="button" class="g-card" data-live-id="${esc(idea.id)}"><span class="g-num">${index + 1}</span><span class="g-body"><b>${esc(idea.title)}</b><span class="g-ess">${esc(idea.essence || 'нет сути')}</span><span class="g-chips">${projectChips(idea)}</span>${extra ? `<span class="g-extra">${extraLabel}: ${esc(extra)}</span>` : ''}<span class="g-meta">${avg == null ? 'нет оценки' : `оценка ${avg.toFixed(1)}`} · ${esc(SRC_NAME[sourceOf(idea)] || 'источник не указан')} · ${mskLabel(idea)}</span></span></button>`;
+      return `<div class="g-card" data-live-id="${esc(idea.id)}" role="button" tabindex="0"><span class="g-num">${index + 1}</span><span class="g-body"><b>${esc(idea.title)}</b><span class="g-ess">${esc(idea.essence || 'нет сути')}</span><span class="g-chips">${projectChips(idea)}</span>${extra ? `<span class="g-extra">${extraLabel}: ${esc(extra)}</span>` : ''}<span class="g-meta">${avg == null ? 'нет оценки' : `оценка ${avg.toFixed(1)}`} · ${esc(SRC_NAME[sourceOf(idea)] || 'источник не указан')} · ${mskLabel(idea)}</span>${quickMoves(idea)}</span></div>`;
     }).join('');
     return `<div class="g-sort"><button type="button" data-sort="new" class="${sortByScore ? '' : 'on'}">новые сверху</button><button type="button" data-sort="score" class="${sortByScore ? 'on' : ''}">по оценке</button></div>${rows}`;
   }
@@ -964,6 +1123,15 @@
       ? `<p><button type="button" id="g-clear-open" data-clear="${esc(kind)}" ${ideas.length ? '' : 'disabled'} style="background:transparent;color:#8aa0bf;border:1px solid rgba(138,160,191,.45)">Очистить папку</button></p>`
       : '';
     openDialog(`<h4>${esc(title)} · ${ideas.length}</h4><p class="g-hint">${esc(FOLDER_HINT[kind] || '')}</p>${ideaCards(ideas, kind)}${clear}`);
+    const dlg = $('dlg');
+    if (!dlg) return;
+    dlg.querySelectorAll('[data-quick]').forEach((button) => {
+      button.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        quickMove(button);
+      });
+    });
   }
 
   function askClear(kind, title, count) {
@@ -1242,14 +1410,14 @@
     if (!$('g-fold-style')) {
       const style = document.createElement('style');
       style.id = 'g-fold-style';
-      style.textContent = 'body.gornilo-live .gx-fold .fn{letter-spacing:.02em;white-space:normal;line-height:1.2}body.gornilo-live .gx-fold .fs,body.gornilo-live .gx-fold .fl{display:none}body.gornilo-live .gx-fold .ft{display:block;width:100%;margin-top:3px;padding:0;background:transparent;border:0;color:#d5e6ea;font:12px/1.3 "Segoe UI",sans-serif;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.gx-dlg .g-hint{margin:0 0 8px;color:#8aa0bf;font-size:13px}.gx-dlg .g-sort{display:flex;gap:6px;margin:6px 0}.gx-dlg .g-sort button{background:transparent;color:#d5e6ea;border:1px solid rgba(80,220,210,.35)}.gx-dlg .g-sort button.on{background:#145c45;color:#d8ffe8;border-color:#4be39a}.gx-dlg .g-card{display:flex;gap:10px;width:100%;text-align:left;cursor:pointer;background:rgba(8,16,28,.72);border:1px solid rgba(80,220,210,.28);border-radius:6px;padding:8px 10px;margin:6px 0;color:#e7f6f8}.gx-dlg .g-card:hover{border-color:#3ee6d8;background:rgba(25,230,210,.1)}.gx-dlg .g-num{font:700 18px "JetBrains Mono",monospace;color:#ffd98a;min-width:1.6em}.gx-dlg .g-body{min-width:0;display:block}.gx-dlg .g-body b{display:block}.gx-dlg .g-ess{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:#c5d5df;font-size:13px;font-weight:400}.gx-dlg .g-chips{display:block;margin-top:4px}.gx-dlg .g-chip{display:inline-block;margin:2px 4px 0 0;padding:1px 6px;border:1px solid rgba(242,184,75,.5);border-radius:99px;font-size:11px;color:#ffd98a}.gx-dlg .g-extra,.gx-dlg .g-meta{display:block;margin-top:4px;font-size:12px;color:#8aa0bf;font-weight:400}body.gornilo-live #gx .gx-top{display:flex;flex-wrap:wrap;align-items:flex-start;align-content:flex-start;gap:10px 16px}body.gornilo-live #gx .gx-top>:first-child{flex:1 1 320px;min-width:min(100%,280px);max-width:100%}body.gornilo-live #gx .gx-title{white-space:nowrap;letter-spacing:.06em}body.gornilo-live #gx .gx-title em{display:inline-block;margin:0 0 0 8px}body.gornilo-live #gx .gx-mode{display:block;max-width:none;white-space:normal}body.gornilo-live #gx .gx-big{flex:1 1 360px;align-self:center}body.gornilo-live #gx .gx-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;flex:1 1 100%;width:auto;margin-left:0}body.gornilo-live #gx .gx-kpi{min-width:120px;max-width:100%;box-sizing:border-box;padding:8px 10px;overflow:hidden}body.gornilo-live #gx .gx-kpi b{display:block;font-size:22px;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}body.gornilo-live #gx .gx-kpi i{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;margin-top:4px;font-size:12px;line-height:1.25;white-space:normal;overflow:hidden;overflow-wrap:anywhere;word-break:break-word}body.gornilo-live #gx .gx-kpi .spk{display:none}.gx-dlg .itog-live{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}.gx-dlg .itog-live small{display:block;color:#8aa0bf;font-size:12px}body.gornilo-idle #cv{filter:saturate(.45) brightness(.62)}body.gornilo-idle #wires path.flow,body.gornilo-idle #gx .gx-seed input,body.gornilo-idle #gx .gx-colh.hero::after{animation-play-state:paused}#g-idle{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);z-index:4;pointer-events:none;text-align:center;background:rgba(6,10,18,.78);border:1px solid rgba(255,181,71,.55);padding:14px 16px;max-width:min(440px,92%)}#g-idle p{margin:8px 0;color:#ffe6a8;font:700 16px/1.35 Inter,Arial}#g-idle button{pointer-events:auto;background:#145c45;color:#d8ffe8;border:1px solid #4be39a;padding:8px 14px;font-weight:700}#g-idle .g-breath{width:64px;height:64px;margin:0 auto;border-radius:50%;background:radial-gradient(circle,rgba(176,124,255,.6),transparent 70%);animation:gornilo-breath 7s ease-in-out infinite}@keyframes gornilo-breath{0%,100%{transform:scale(.9);opacity:.4}50%{transform:scale(1.08);opacity:.85}}#g-ask,#g-ask-spark{font:700 16px/1.35 Inter,Arial;color:#ffd98a}#g-ask{margin:0 0 10px}#g-ask-spark{flex:1 1 240px;margin:0}#gx .gx-lad li small{display:block;margin-top:2px;white-space:normal;font:400 12px/1.3 Inter,Arial;color:#d5e6ea}#gx .gx-lad li.on small{color:#fff}';
+      style.textContent = 'body.gornilo-live .gx-fold .fn{letter-spacing:.02em;white-space:normal;line-height:1.2}body.gornilo-live .gx-fold .fs,body.gornilo-live .gx-fold .fl{display:none}body.gornilo-live .gx-fold .ft{display:block;width:100%;margin-top:3px;padding:0;background:transparent;border:0;color:#d5e6ea;font:12px/1.3 "Segoe UI",sans-serif;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.gx-dlg .g-hint{margin:0 0 8px;color:#8aa0bf;font-size:13px}.gx-dlg .g-sort{display:flex;gap:6px;margin:6px 0}.gx-dlg .g-sort button{background:transparent;color:#d5e6ea;border:1px solid rgba(80,220,210,.35)}.gx-dlg .g-sort button.on{background:#145c45;color:#d8ffe8;border-color:#4be39a}.gx-dlg .g-card{display:flex;gap:10px;width:100%;text-align:left;cursor:pointer;background:rgba(8,16,28,.72);border:1px solid rgba(80,220,210,.28);border-radius:6px;padding:8px 10px;margin:6px 0;color:#e7f6f8}.gx-dlg .g-card:hover{border-color:#3ee6d8;background:rgba(25,230,210,.1)}.gx-dlg .g-num{font:700 18px "JetBrains Mono",monospace;color:#ffd98a;min-width:1.6em}.gx-dlg .g-body{min-width:0;display:block}.gx-dlg .g-body b{display:block}.gx-dlg .g-ess{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:#c5d5df;font-size:13px;font-weight:400}.gx-dlg .g-chips{display:block;margin-top:4px}.gx-dlg .g-chip{display:inline-block;margin:2px 4px 0 0;padding:1px 6px;border:1px solid rgba(242,184,75,.5);border-radius:99px;font-size:11px;color:#ffd98a}.gx-dlg .g-extra,.gx-dlg .g-meta{display:block;margin-top:4px;font-size:12px;color:#8aa0bf;font-weight:400}body.gornilo-live #gx .gx-top{display:flex;flex-wrap:wrap;align-items:flex-start;align-content:flex-start;gap:10px 16px}body.gornilo-live #gx .gx-top>:first-child{flex:1 1 320px;min-width:min(100%,280px);max-width:100%}body.gornilo-live #gx .gx-title{white-space:nowrap;letter-spacing:.06em}body.gornilo-live #gx .gx-title em{display:inline-block;margin:0 0 0 8px}body.gornilo-live #gx .gx-mode{display:block;max-width:none;white-space:normal}body.gornilo-live #gx .gx-big{flex:1 1 360px;align-self:center}body.gornilo-live #gx .gx-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;flex:1 1 100%;width:auto;margin-left:0}body.gornilo-live #gx .gx-kpi{min-width:120px;max-width:100%;box-sizing:border-box;padding:8px 10px;overflow:hidden}body.gornilo-live #gx .gx-kpi b{display:block;font-size:22px;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}body.gornilo-live #gx .gx-kpi i{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;margin-top:4px;font-size:12px;line-height:1.25;white-space:normal;overflow:hidden;overflow-wrap:anywhere;word-break:break-word}body.gornilo-live #gx .gx-kpi .spk{display:none}.gx-dlg .itog-live{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}.gx-dlg .itog-live small{display:block;color:#8aa0bf;font-size:12px}body.gornilo-idle #cv{filter:saturate(.45) brightness(.62)}body.gornilo-idle #wires path.flow,body.gornilo-idle #gx .gx-seed input,body.gornilo-idle #gx .gx-colh.hero::after{animation-play-state:paused}#g-idle{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);z-index:4;pointer-events:none;text-align:center;background:rgba(6,10,18,.78);border:1px solid rgba(255,181,71,.55);padding:14px 16px;max-width:min(440px,92%)}#g-idle p{margin:8px 0;color:#ffe6a8;font:700 16px/1.35 Inter,Arial}#g-idle button{pointer-events:auto;background:#145c45;color:#d8ffe8;border:1px solid #4be39a;padding:8px 14px;font-weight:700}#g-idle .g-breath{width:64px;height:64px;margin:0 auto;border-radius:50%;background:radial-gradient(circle,rgba(176,124,255,.6),transparent 70%);animation:gornilo-breath 7s ease-in-out infinite}@keyframes gornilo-breath{0%,100%{transform:scale(.9);opacity:.4}50%{transform:scale(1.08);opacity:.85}}#g-ask,#g-ask-spark{font:700 16px/1.35 Inter,Arial;color:#ffd98a}#g-ask{margin:0 0 10px}#g-ask-spark{flex:1 1 240px;margin:0}#gx .gx-lad li small{display:block;margin-top:2px;white-space:normal;font:400 12px/1.3 Inter,Arial;color:#d5e6ea}#gx .gx-lad li.on small{color:#fff}.gx-dlg .g-card{transition:opacity .28s ease,transform .28s ease}.gx-dlg .g-card.g-leave{opacity:0;transform:translateY(-8px)}.gx-dlg .g-quick{display:flex;flex-wrap:wrap;gap:4px;width:100%;margin-top:8px}.gx-dlg .g-qbtn{min-height:36px;padding:6px 8px;border-radius:6px;font:600 12px/1.15 Inter,Arial;cursor:pointer}.gx-dlg .q-ready{background:#145c45;color:#d8ffe8;border:1px solid #35F28A}.gx-dlg .q-puzzle{background:#3a2a08;color:#ffd98a;border:1px solid #F2B84B}.gx-dlg .q-rework{background:#2a2140;color:#f3e8ff;border:1px solid #B07CFF}.gx-dlg .q-later{background:#1a2433;color:#d5e6ea;border:1px solid #8AA0BF}.gx-dlg .q-slag{background:#3a1818;color:#ffd0cc;border:1px solid #ff8a84}.gx-dlg .q-archive{background:transparent;color:#ff8a84;border:1px solid #ff8a84}.gx-dlg .g-qerr:not([hidden]){display:block;width:100%;color:#ff8a84;font-size:12px;margin-top:4px}@media (max-width:480px){.gx-dlg .g-qbtn{flex:1 1 calc(50% - 4px)}}#lad li{cursor:pointer;pointer-events:auto}#lad li:hover{background:rgba(25,230,210,.1)}#g-ask-more{margin:8px 0}#g-ask-more textarea{width:100%;min-height:48px}#g-ask-err{color:#ff8a84;font-weight:700;min-height:1.2em}.g-pick{display:block;margin:3px 0;font-size:13px}';
       document.head.appendChild(style);
     }
     const header = document.querySelector('header.hud');
     if (header && !$('live-run')) {
       const bar = document.createElement('div');
       bar.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px';
-      bar.innerHTML = '<button type="button" id="g-archive" style="background:transparent;color:#8aa0bf;border:1px solid rgba(138,160,191,.45)">Архив</button><button type="button" id="g-power" aria-pressed="false" style="font-size:18px;font-weight:800;padding:10px 16px;background:#3a2422;color:#ffb4ae;border:1px solid #ff6b5e">Горнило выключено</button><button type="button" id="g-help" aria-label="Как работать" style="width:44px;height:44px;font-size:22px;background:transparent;color:#ffb547;border:1px solid rgba(255,181,71,.6)">?</button><strong id="g-cycle" style="color:#ffd98a"></strong><a href="#gx-q" id="g-wait" style="color:#ffb547;font-weight:800">ждут твоего решения: 0</a><button type="button" id="live-run">Запустить цикл</button><button type="button" id="live-key" style="background:transparent;color:#3ee6d8;border:1px solid rgba(80,220,210,.4)">Ключ</button><a href="/simple">Простой вид</a><a href="/theory">Теория</a><span id="live-status" style="color:#8fb0b4"></span>';
+      bar.innerHTML = '<button type="button" id="g-archive" style="background:transparent;color:#8aa0bf;border:1px solid rgba(138,160,191,.45)">Архив</button><button type="button" id="g-power" aria-pressed="false" style="font-size:18px;font-weight:800;padding:10px 16px;background:#3a2422;color:#ffb4ae;border:1px solid #ff6b5e">Горнило выключено</button><button type="button" id="g-help" aria-label="Как работать" style="width:44px;height:44px;font-size:22px;background:transparent;color:#ffb547;border:1px solid rgba(255,181,71,.6)">?</button><strong id="g-cycle" style="color:#ffd98a"></strong><a href="#gx-q" id="g-wait" style="color:#ffb547;font-weight:800">ждут твоего решения: 0</a><button type="button" id="live-key" style="background:transparent;color:#3ee6d8;border:1px solid rgba(80,220,210,.4)">Ключ</button><a href="/simple">Простой вид</a><a href="/theory">Теория</a><span id="live-status" style="color:#8fb0b4"></span>';
       header.appendChild(bar);
     }
     if (!$('live-replay')) {
@@ -1310,7 +1478,7 @@
     }, true);
     const waitButton = $('bg-waitb');
     if (waitButton) waitButton.onclick = (event) => { event.preventDefault(); showQueue(); };
-    $('live-run').addEventListener('click', onRun);
+    if ($('live-run')) $('live-run').addEventListener('click', onRun);
     $('live-key').addEventListener('click', async () => {
       const value = window.prompt('Ключ хозяина', live.getToken() || '');
       if (!value) return;
@@ -1352,6 +1520,7 @@
         openLivePitch();
         return;
       }
+      if (event.target.closest && event.target.closest('[data-quick]')) return;
       const row = event.target.closest && event.target.closest('[data-live-id]');
       if (row && state) {
         selectedId = row.getAttribute('data-live-id');

@@ -164,6 +164,10 @@ test('внешний мозг: пакет, очередь, шлак, повто�
     assert.equal(hidden.status, 401);
     const pack = await request(port, 'GET', '/api/brain/next', null, 'test-token');
     assert.equal(pack.status, 200);
+    const same = await request(port, 'GET', '/api/brain/next', null, 'test-token');
+    assert.equal(same.status, 200);
+    assert.equal(same.json.cycleId, pack.json.cycleId);
+    assert.equal(same.json.createdAt, pack.json.createdAt);
     assert.equal(pack.json.mode, 'external');
     assert.equal(pack.json.ladder.level, 1);
     assert.ok(pack.json.ladderItems.some((item) => item.title.includes('Мосбиржа')));
@@ -773,6 +777,27 @@ test('очистка папки уходит в архив и возвращае
   }
 });
 
+test('хозяин переносит на доработку без комментария и в архив', async () => {
+  const { app, port } = await boot();
+  try {
+    const seeded = await request(port, 'POST', '/api/seeds', { text: 'Идея для быстрой кнопки папки' }, 'test-token');
+    assert.equal(seeded.status, 201);
+    const id = seeded.json.id;
+    const bare = await request(port, 'POST', '/api/decisions', { id, decision: 'slag', comment: '' }, 'test-token');
+    assert.equal(bare.status, 400);
+    const rework = await request(port, 'POST', '/api/decisions', { id, decision: 'rework', comment: '' }, 'test-token');
+    assert.equal(rework.status, 200);
+    assert.equal(rework.json.status, 'rework');
+    const archived = await request(port, 'POST', '/api/decisions', { id, decision: 'archive', comment: '' }, 'test-token');
+    assert.equal(archived.status, 200);
+    const state = await request(port, 'GET', '/api/state');
+    assert.equal((state.json.archive || []).some((item) => item.id === id), true);
+    assert.equal((state.json.folders.rework || []).some((item) => item.id === id), false);
+  } finally {
+    await app.close();
+  }
+});
+
 test('искра хозяина пишется в базу и будит вебхук с ownerSeeds', async () => {
   const calls = [];
   const app = await createApp({
@@ -875,6 +900,14 @@ test('перенос идеи мозга пишется в corrections и ухо
     }, 'test-token');
     assert.equal(again.status, 200);
     assert.equal((await request(port, 'GET', '/api/state')).json.corrections.length, 1);
+    await request(port, 'POST', '/api/brain/result', {
+      cycleId: next.json.cycleId,
+      grains: [],
+      crossings: [],
+      verdicts: [],
+      editor: [],
+      pitches: [],
+    }, 'test-token');
     calls.length = 0;
     assert.equal((await request(port, 'POST', '/api/cycle', {}, 'test-token')).status, 200);
     assert.equal(calls.length, 1);

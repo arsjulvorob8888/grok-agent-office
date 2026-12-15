@@ -107,7 +107,15 @@ async function advanceKeeper({ store, hook, post, emit, now = Date.now(), force 
   if (meta.nextCycleAt && Number.isFinite(dueAt) && dueAt > now) {
     return { action: 'wait', nextCycleAt: meta.nextCycleAt };
   }
+  let claimed = false;
   const requestedAt = new Date(now).toISOString();
+  await store.update((draft) => {
+    if (cycleIsOpen(draft.meta)) return;
+    draft.meta.cycleOpen = true;
+    draft.meta.cycleStartedAt = requestedAt;
+    claimed = true;
+  });
+  if (!claimed) return { action: 'running' };
   let woke = false;
   if (hook && hook.configured && post) {
     const queue = (state.ideas || []).filter((idea) => idea.status === 'queue').length;

@@ -174,11 +174,7 @@ test('HUD v17 показывает живую очередь и решение',
       assert.deepEqual(await folderCounts(page), ['1', '1', '1', '1']);
       await page.waitForTimeout(400);
     }
-    await page.locator('#live-run').click();
-    await page.waitForFunction(() => {
-      const toast = document.getElementById('live-toast-text');
-      return toast && /Принято|Занято|Ошибка/.test(toast.textContent);
-    }, null, { timeout: 8000 });
+    assert.equal(await page.locator('#live-run').count(), 0);
     await page.fill('#live-comment', 'берём в готовые');
     await page.locator('#card').scrollIntoViewIfNeeded();
     await page.locator('#c-act button[data-d="1"]').click({ force: true });
@@ -590,6 +586,95 @@ test('метрики читаются и не наезжают на 1280 и 390'
     assert.match(line, new RegExp(`ждут решения: ${header.trim()}`));
     assert.equal((await page.locator('body').innerText()).includes('демо'), false);
     await page.screenshot({ path: '/opt/cursor/artifacts/gornilo-itog.png', fullPage: false });
+  } finally {
+    await browser.close();
+    await app.close();
+  }
+});
+
+test('кнопки карточки переносят идею и не открывают питч', async (t) => {
+  if (!chromium || !chromePath()) {
+    t.skip('нет Chrome или playwright-core');
+    return;
+  }
+  const app = await createApp({
+    databaseUrl: '',
+    dataFile: tmpFile(),
+    token: 'test-token',
+    replayDelay: 0,
+    keeperMs: 60 * 60 * 1000,
+    llm: { configured: false, model: null, message: 'нет ключа нейросети' },
+  });
+  await app.store.update((draft) => {
+    draft.ideas.push(idea('quick-a', 'queue', 'Быстрая карточка А', 'science', '', 'Карьера'));
+    draft.ideas.push(idea('quick-b', 'queue', 'Быстрая карточка Б', 'science', '', 'Карьера'));
+    draft.ideas[0].decidedBy = 'brain';
+    draft.settings.enabled = false;
+  });
+  const port = await new Promise((resolve, reject) => {
+    app.server.once('error', reject);
+    app.server.listen(0, '127.0.0.1', () => resolve(app.server.address().port));
+  });
+  const browser = await chromium.launch({
+    executablePath: chromePath(),
+    headless: true,
+    args: ['--no-sandbox', '--disable-dev-shm-usage'],
+  });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    await page.addInitScript(() => {
+      localStorage.setItem('gornilo-token', 'test-token');
+      localStorage.setItem('gornilo-help-seen', '1');
+    });
+    await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
+    assert.equal(await page.locator('#live-run').count(), 0);
+    for (const level of [2, 3, 4, 5, 6, 1]) {
+      await page.click(`#lad [data-ask="${level}"]`);
+      await page.waitForFunction((want) => {
+        const on = document.querySelectorAll('#lad li.on');
+        return on.length === 1 && on[0].getAttribute('data-ask') === String(want);
+      }, level);
+      await page.waitForFunction(async (want) => {
+        const state = await (await fetch('/api/state')).json();
+        return state.settings.ask.level === want;
+      }, level);
+    }
+    await page.click('#gx-ov .gx-fold .fn');
+    await page.waitForSelector('#dlg .g-qbtn');
+    assert.equal(await page.locator('#dlg .g-card').first().locator('.q-queue').count(), 0);
+    await page.locator('#dlg .g-card', { hasText: 'Быстрая карточка А' }).locator('.q-ready').click();
+    await page.waitForFunction(() => {
+      const toast = document.getElementById('live-toast-text');
+      return toast && toast.textContent.includes('Перенесено в ГОТОВЫЕ');
+    });
+    assert.equal(await page.locator('#gx-pg').count(), 0);
+    await page.waitForFunction(async () => {
+      const state = await (await fetch('/api/state')).json();
+      return state.queue.length === 1 && state.folders.ready.some((item) => item.title === 'Быстрая карточка А');
+    });
+    const header = await page.locator('#g-wait').innerText();
+    assert.match(header, /1/);
+    const learned = await page.evaluate(async () => (await fetch('/api/state')).json());
+    assert.ok(learned.corrections.some((row) => row.to === 'ready' && row.title === 'Быстрая карточка А'));
+    await page.click('#live-toast-text [data-undo]');
+    await page.waitForFunction(async () => {
+      const state = await (await fetch('/api/state')).json();
+      return state.queue.length === 2;
+    });
+    await page.locator('#dlg .g-card', { hasText: 'Быстрая карточка Б' }).locator('.q-rework').click();
+    await page.waitForFunction(async () => {
+      const state = await (await fetch('/api/state')).json();
+      return state.folders.rework.some((item) => item.title === 'Быстрая карточка Б');
+    });
+    await page.waitForSelector('#dlg .g-qbtn');
+    await page.evaluate(() => localStorage.removeItem('gornilo-token'));
+    const before = await page.locator('#dlg .g-card').count();
+    await page.locator('#dlg .g-qbtn').first().click();
+    await page.waitForSelector('#dlg .g-qerr:not([hidden])');
+    assert.match(await page.locator('#dlg .g-qerr').first().innerText(), /ключ хозяина/);
+    assert.equal(await page.locator('#dlg .g-card').count(), before);
+    const height = await page.locator('#dlg .g-qbtn').first().evaluate((node) => parseFloat(getComputedStyle(node).minHeight));
+    assert.ok(height >= 32);
   } finally {
     await browser.close();
     await app.close();

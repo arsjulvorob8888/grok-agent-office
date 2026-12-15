@@ -195,8 +195,12 @@ async function createApp(options = {}) {
         draft.meta.requestedAt = requestedAt;
       }
       const last = draft.meta.lastWebhookAt ? Date.parse(draft.meta.lastWebhookAt) : 0;
-      if (hook.configured && Date.now() - last >= DEBOUNCE_MS) {
+      const openPack = draft.meta.brain && draft.meta.brain.cycleId && draft.meta.brain.at
+        && Date.now() - Date.parse(draft.meta.brain.at) < 20 * 60 * 1000;
+      if (hook.configured && !openPack && !draft.meta.cycleOpen && Date.now() - last >= DEBOUNCE_MS) {
         draft.meta.lastWebhookAt = new Date().toISOString();
+        draft.meta.cycleOpen = true;
+        draft.meta.cycleStartedAt = new Date().toISOString();
         shouldPing = true;
       }
     });
@@ -226,7 +230,13 @@ async function createApp(options = {}) {
           bumpCycleCount(draft, Date.now());
         });
       }
-      else console.log('Вебхук мозга не ответил.');
+      else {
+        await store.update((draft) => {
+          draft.meta.cycleOpen = false;
+          draft.meta.cycleStartedAt = null;
+        });
+        console.log('Вебхук мозга не ответил.');
+      }
     }
     const base = {
       ok: true,
@@ -406,6 +416,10 @@ async function createApp(options = {}) {
           });
           if (draft.ideas.length > 500) draft.ideas.splice(0, draft.ideas.length - 500);
           if (waiting) draft.meta.seedRush = true;
+          else if (hook.configured) {
+            draft.meta.cycleOpen = true;
+            draft.meta.cycleStartedAt = at;
+          }
         });
         await emit({ type: 'seed', message: `Хозяин вбросил зерно: ${text.slice(0, 180)}` });
         let woke = false;
@@ -435,6 +449,11 @@ async function createApp(options = {}) {
               draft.meta.lastWebhookAt = requestedAt;
               draft.meta.nextCycleAt = null;
               bumpCycleCount(draft, Date.now());
+            });
+          } else {
+            await store.update((draft) => {
+              draft.meta.cycleOpen = false;
+              draft.meta.cycleStartedAt = null;
             });
           }
         }
@@ -552,8 +571,8 @@ async function createApp(options = {}) {
         if (!label) throw new HttpError(400, 'Решение: queue, ready, puzzle, later, rework, slag или archive.');
         const comment = clipText(parsed.comment, 1000);
         const why = clipText(parsed.why, 200);
-        if ((parsed.decision === 'rework' || parsed.decision === 'slag') && !comment) {
-          throw new HttpError(400, 'Нужна пометка: зачем переделка или шлак.');
+        if (parsed.decision === 'slag' && !comment) {
+          throw new HttpError(400, 'Нужна пометка: зачем шлак.');
         }
         let idea = null;
         await store.update((draft) => {
@@ -571,7 +590,7 @@ async function createApp(options = {}) {
             idea.comments.push({ at, text: comment, by: 'owner' });
             if (idea.comments.length > 30) idea.comments.splice(0, idea.comments.length - 30);
           }
-          if (parsed.decision === 'rework') idea.reworkNote = comment;
+          if (parsed.decision === 'rework' && comment) idea.reworkNote = comment;
           if (parsed.decision === 'slag') idea.reason = comment;
           idea.updatedAt = at;
         });
