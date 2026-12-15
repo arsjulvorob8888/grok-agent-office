@@ -10,7 +10,8 @@ const { sanitizeSettings, newId, clipText } = require('./lib/defaults');
 const { presentState } = require('./lib/view');
 const { createLlm, llmStatus, maxCalls } = require('./lib/llm');
 const { runCycle } = require('./lib/pipeline');
-const { buildPackage, applyResult, moveToSlag, patchPitch, DECISION_LABEL, HttpError } = require('./lib/brain');
+const { buildPackage, applyResult, moveToSlag, patchPitch, MOVE_LABEL, HttpError } = require('./lib/brain');
+const { advanceKeeper, bumpCycleCount } = require('./lib/keeper');
 const { brainHours, nextRunAt, formatMskHour, acceptanceMessage, alreadyMessage, thinkingMessage } = require('./lib/schedule');
 const { webhookConfig, postWebhook, DEBOUNCE_MS } = require('./lib/webhook');
 
@@ -118,6 +119,7 @@ async function createApp(options = {}) {
   let authFails = 0;
   let authLockedUntil = 0;
   let timer = null;
+  let keeperTimer = null;
 
   async function emit(event) {
     const full = {
@@ -199,7 +201,14 @@ async function createApp(options = {}) {
         payload: { event: 'gornilo.cycle_requested', requestedAt, queue },
         fetchImpl: options.webhookFetch || options.fetchImpl,
       });
-      if (woke) await store.update((draft) => { draft.meta.thinking = true; });
+      if (woke) {
+        await store.update((draft) => {
+          draft.meta.thinking = true;
+          draft.meta.cycleOpen = true;
+          draft.meta.cycleStartedAt = new Date().toISOString();
+          bumpCycleCount(draft, Date.now());
+        });
+      }
       else console.log('Вебхук мозга не ответил.');
     }
     const base = {
@@ -226,6 +235,19 @@ async function createApp(options = {}) {
       fetchImpl: options.fetchImpl,
       maxCalls: calls,
     }));
+  }
+
+  async function pingKeeper(now) {
+    return advanceKeeper({
+      store,
+      hook,
+      emit,
+      now,
+      post: (args) => postWebhook({
+        ...args,
+        fetchImpl: options.webhookFetch || options.fetchImpl,
+      }),
+    });
   }
 
   const server = http.createServer(async (req, res) => {
@@ -308,9 +330,21 @@ async function createApp(options = {}) {
       if (req.method === 'PUT' && pathname === '/api/settings') {
         authorize(req);
         const parsed = await readJson(req);
-        const settings = sanitizeSettings(parsed.settings || parsed, store.read().settings);
-        await store.update((draft) => { draft.settings = settings; });
-        sendJson(res, 200, { ok: true, settings });
+        const previous = store.read().settings || {};
+        const settings = sanitizeSettings(parsed.settings || parsed, previous);
+        await store.update((draft) => {
+          const was = draft.settings && draft.settings.enabled === true;
+          draft.settings = settings;
+          if (!settings.enabled) {
+            draft.meta.nextCycleAt = null;
+          } else if (!was && !draft.meta.cycleOpen && !draft.meta.thinking && !draft.meta.running && !(draft.meta.brain && draft.meta.brain.cycleId)) {
+            draft.meta.autoStop = null;
+            draft.meta.cycleErrors = 0;
+            draft.meta.nextCycleAt = new Date().toISOString();
+          }
+        });
+        if (settings.enabled) await pingKeeper();
+        sendJson(res, 200, { ok: true, settings: store.read().settings });
         return;
       }
       if (req.method === 'POST' && pathname === '/api/notes') {
@@ -342,19 +376,33 @@ async function createApp(options = {}) {
       if (req.method === 'POST' && pathname === '/api/decisions') {
         authorize(req);
         const parsed = await readJson(req);
-        const label = DECISION_LABEL[parsed.decision];
-        if (!label) throw new HttpError(400, 'Решение: ready, puzzle, later, rework или archive.');
+        const label = MOVE_LABEL[parsed.decision];
+        if (!label) throw new HttpError(400, 'Решение: queue, ready, puzzle, later, rework, slag или archive.');
+        const comment = clipText(parsed.comment, 1000);
+        if ((parsed.decision === 'rework' || parsed.decision === 'slag') && !comment) {
+          throw new HttpError(400, 'Нужна пометка: зачем переделка или шлак.');
+        }
         let idea = null;
         await store.update((draft) => {
-          idea = draft.ideas.find((item) => item.id === parsed.id && item.status !== 'archive' && item.status !== 'slag');
+          idea = draft.ideas.find((item) => item.id === parsed.id && item.status !== 'archive');
           if (!idea) return;
+          const at = new Date().toISOString();
           idea.status = parsed.decision;
           idea.decision = label;
-          idea.comment = clipText(parsed.comment, 1000);
-          idea.updatedAt = new Date().toISOString();
+          idea.decidedBy = 'owner';
+          if (comment) {
+            idea.comment = comment;
+            idea.comments = Array.isArray(idea.comments) ? idea.comments : [];
+            idea.comments.push({ at, text: comment, by: 'owner' });
+            if (idea.comments.length > 30) idea.comments.splice(0, idea.comments.length - 30);
+          }
+          if (parsed.decision === 'rework') idea.reworkNote = comment;
+          if (parsed.decision === 'slag') idea.reason = comment;
+          idea.updatedAt = at;
         });
         if (!idea) throw new HttpError(404, 'Идея для решения не найдена.');
-        sendJson(res, 200, { ok: true });
+        await emit({ type: 'decision', message: `Хозяин: «${idea.title}» → ${label}.${comment ? ` ${comment}` : ''}` });
+        sendJson(res, 200, { ok: true, id: idea.id, status: idea.status, decidedBy: 'owner' });
         return;
       }
       const slagMatch = pathname.match(/^\/api\/pitch\/([^/]+)\/slag$/);
@@ -404,6 +452,7 @@ async function createApp(options = {}) {
           emit,
           delayMs: replayDelay,
         }));
+        if (store.read().settings && store.read().settings.enabled) await pingKeeper();
         sendJson(res, 200, result);
         return;
       }
@@ -417,16 +466,26 @@ async function createApp(options = {}) {
   });
 
   function startLoop() {
-    if (!llm.configured || timer) return;
-    timer = setInterval(() => {
-      runInternal().catch((err) => console.error(`Цикл не пойман: ${publicError(err)}`));
-    }, everyMs);
-    if (typeof timer.unref === 'function') timer.unref();
+    if (llm.configured && !timer) {
+      timer = setInterval(() => {
+        runInternal().catch((err) => console.error(`Цикл не пойман: ${publicError(err)}`));
+      }, everyMs);
+      if (typeof timer.unref === 'function') timer.unref();
+    }
+    if (!keeperTimer) {
+      const keeperMs = Number(options.keeperMs) > 0 ? Number(options.keeperMs) : 5000;
+      keeperTimer = setInterval(() => {
+        pingKeeper().catch((err) => console.error(`Сторож цикла: ${publicError(err)}`));
+      }, keeperMs);
+      if (typeof keeperTimer.unref === 'function') keeperTimer.unref();
+    }
   }
 
   function stopLoop() {
     if (timer) clearInterval(timer);
     timer = null;
+    if (keeperTimer) clearInterval(keeperTimer);
+    keeperTimer = null;
   }
 
   return {
@@ -435,6 +494,7 @@ async function createApp(options = {}) {
     llm,
     emit,
     startLoop,
+    tickKeeper: pingKeeper,
     async close() {
       stopLoop();
       for (const client of clients) {

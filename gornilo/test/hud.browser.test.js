@@ -108,7 +108,10 @@ test('HUD v17 показывает живую очередь и решение',
     page.on('request', (request) => {
       if (/127\.0\.0\.1:8766|localhost:8766/.test(request.url())) blocked.push(request.url());
     });
-    await page.addInitScript(() => localStorage.setItem('gornilo-token', 'test-token'));
+    await page.addInitScript(() => {
+      localStorage.setItem('gornilo-token', 'test-token');
+      localStorage.setItem('gornilo-help-seen', '1');
+    });
     await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
     await page.waitForFunction(() => {
       const node = document.getElementById('c-t');
@@ -263,6 +266,204 @@ test('боевой HUD: подписи из состояния, счётчики
     fs.mkdirSync(path.dirname(shot), { recursive: true });
     await page.screenshot({ path: shot, fullPage: false });
   } finally {
+    await browser.close();
+  }
+});
+
+test('HUD: правка, перезагрузка, перенос и откат', async (t) => {
+  if (!chromium || !chromePath()) {
+    t.skip('нет Chrome или playwright-core');
+    return;
+  }
+  const app = await createApp({
+    databaseUrl: '',
+    dataFile: tmpFile(),
+    token: 'test-token',
+    replayDelay: 0,
+    keeperMs: 60 * 60 * 1000,
+    llm: { configured: false, model: null, message: 'нет ключа нейросети' },
+  });
+  await app.store.update((draft) => {
+    draft.ideas.push(idea('live-pitch', 'queue', 'Живой питч про резюме', 'science', '', 'Только карьера DevOps'));
+    draft.settings.enabled = false;
+  });
+  const port = await new Promise((resolve, reject) => {
+    app.server.once('error', reject);
+    app.server.listen(0, '127.0.0.1', () => resolve(app.server.address().port));
+  });
+  const browser = await chromium.launch({
+    executablePath: chromePath(),
+    headless: true,
+    args: ['--no-sandbox', '--disable-dev-shm-usage'],
+  });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.addInitScript(() => {
+      localStorage.setItem('gornilo-token', 'test-token');
+      localStorage.setItem('gornilo-help-seen', '1');
+    });
+    await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#g-power');
+    assert.match(await page.locator('#g-power').innerText(), /выключено/);
+    await page.click('#g-wait');
+    await page.waitForSelector('#gx-pg [data-field="title"]');
+    await page.fill('#gx-pg [data-field="title"]', 'Питч после правки на экране');
+    await page.click('#gx-pg [data-save]');
+    await page.waitForFunction(async () => {
+      const state = await (await fetch('/api/state')).json();
+      return (state.queue[0] || {}).title === 'Питч после правки на экране';
+    });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.click('#g-wait');
+    await page.waitForSelector('#gx-pg [data-field="title"]');
+    assert.equal(await page.locator('#gx-pg [data-field="title"]').inputValue(), 'Питч после правки на экране');
+    const before = await page.evaluate(async () => (await fetch('/api/state')).json());
+    await page.click('#gx-pg [data-move="later"]');
+    await page.waitForFunction(async () => {
+      const state = await (await fetch('/api/state')).json();
+      return state.queue.length === 0 && (state.folders.later || []).some((item) => item.title === 'Питч после правки на экране');
+    });
+    const after = await page.evaluate(async () => (await fetch('/api/state')).json());
+    const counts = await page.locator('#gx-ov .gx-fold .fk').allInnerTexts();
+    assert.deepEqual(counts, [
+      String(after.queue.length),
+      String(after.folders.ready.length),
+      String(after.folders.puzzle.length),
+      String(after.folders.later.length),
+    ]);
+    assert.equal(after.folders.later.length, before.folders.later.length + 1);
+    await page.fill('#gx-pg [data-field="title"]', 'Живой питч про резюме');
+    await page.click('#gx-pg [data-save]');
+    await page.click('#gx-pg [data-move="queue"]');
+    await page.waitForFunction(async () => {
+      const state = await (await fetch('/api/state')).json();
+      return (state.queue[0] || {}).title === 'Живой питч про резюме';
+    });
+    const end = await page.evaluate(async () => (await fetch('/api/state')).json());
+    assert.equal(end.settings.enabled, false);
+    assert.equal(end.nextCycleAt, null);
+  } finally {
+    await browser.close();
+    await app.close();
+  }
+});
+
+test('боевой HUD: правка переживает перезагрузку и откатывается', async (t) => {
+  const base = process.env.GORNILO_URL;
+  const token = process.env.GORNILO_TOKEN;
+  if (!base || !token || !chromium || !chromePath()) {
+    t.skip('нет боевого адреса, ключа или браузера');
+    return;
+  }
+  const root = base.replace(/\/$/, '');
+  const browser = await chromium.launch({
+    executablePath: chromePath(),
+    headless: true,
+    args: ['--no-sandbox', '--disable-dev-shm-usage'],
+  });
+  const shotDir = '/opt/cursor/artifacts';
+  fs.mkdirSync(shotDir, { recursive: true });
+  let original = null;
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await page.addInitScript((key) => {
+      localStorage.setItem('gornilo-token', key);
+      localStorage.setItem('gornilo-help-seen', '1');
+    }, token);
+    await page.goto(`${root}/`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await page.waitForSelector('#g-power', { timeout: 20000 });
+    const help = page.locator('#g-help-box');
+    if (await help.count() && await help.isVisible()) await page.click('#g-help-x');
+    await page.screenshot({ path: path.join(shotDir, 'gornilo-switch.png') });
+    const state = await page.evaluate(async (origin) => (await fetch(`${origin}/api/state`)).json(), root);
+    const lists = []
+      .concat(state.queue || [])
+      .concat((state.folders && state.folders.ready) || [])
+      .concat((state.folders && state.folders.puzzle) || [])
+      .concat((state.folders && state.folders.later) || [])
+      .concat((state.folders && state.folders.rework) || [])
+      .concat((state.folders && state.folders.slag) || []);
+    original = lists[0];
+    assert.ok(original, 'на боевом нет ни одной идеи');
+    const targetStatus = original.status === 'queue' ? 'later' : 'queue';
+    async function openIdea(id) {
+      await page.evaluate((ideaId) => {
+        const wait = document.getElementById('g-wait');
+        if (wait) {
+          wait.dataset.id = ideaId;
+          wait.click();
+        }
+      }, id);
+      await page.waitForSelector('#gx-pg [data-field="title"]', { timeout: 15000 });
+    }
+    await openIdea(original.id);
+    const marker = `${original.title} · проверка экрана`;
+    await page.fill('#gx-pg [data-field="title"]', marker);
+    await page.click('#gx-pg [data-save]');
+    await page.waitForFunction(async ({ origin, id, marker: title }) => {
+      const fresh = await (await fetch(`${origin}/api/state`)).json();
+      const ideas = [].concat(fresh.queue || [], ...Object.values(fresh.folders || {}));
+      return ideas.some((item) => item.id === id && item.title === title);
+    }, { origin: root, id: original.id, marker });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#g-wait', { timeout: 20000 });
+    await openIdea(original.id);
+    assert.equal(await page.locator('#gx-pg [data-field="title"]').inputValue(), marker);
+    await page.screenshot({ path: path.join(shotDir, 'gornilo-edit.png') });
+    const before = await page.evaluate(async (origin) => (await fetch(`${origin}/api/state`)).json(), root);
+    await page.click(`#gx-pg [data-move="${targetStatus}"]`);
+    await page.waitForFunction(async ({ origin, id, status }) => {
+      const fresh = await (await fetch(`${origin}/api/state`)).json();
+      const bucket = status === 'queue' ? fresh.queue : (fresh.folders || {})[status];
+      return (bucket || []).some((item) => item.id === id);
+    }, { origin: root, id: original.id, status: targetStatus });
+    const after = await page.evaluate(async (origin) => (await fetch(`${origin}/api/state`)).json(), root);
+    const counts = await page.locator('#gx-ov .gx-fold .fk').allInnerTexts();
+    assert.deepEqual(counts, [
+      String(after.queue.length),
+      String((after.folders.ready || []).length),
+      String((after.folders.puzzle || []).length),
+      String((after.folders.later || []).length),
+    ]);
+    assert.notDeepEqual(
+      [before.queue.length, before.folders.ready.length, before.folders.puzzle.length, before.folders.later.length],
+      [after.queue.length, after.folders.ready.length, after.folders.puzzle.length, after.folders.later.length],
+    );
+    await page.screenshot({ path: path.join(shotDir, 'gornilo-moved.png') });
+  } finally {
+    if (original) {
+      await page.evaluate(async ({ origin, idea: saved, key }) => {
+        const headers = { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
+        await fetch(`${origin}/api/pitch/${encodeURIComponent(saved.id)}`, {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({
+            title: saved.title,
+            essence: saved.essence || '',
+            task: saved.task || '',
+            analysis: saved.analysis || '',
+            pros: saved.pros || '',
+            cons: saved.cons || '',
+            projects: saved.projects || '',
+            firstStep: saved.firstStep || '',
+            comment: saved.comment || '',
+            links: saved.links || [],
+          }),
+        });
+        const note = saved.comment || (saved.status === 'slag' || saved.status === 'rework' ? 'возврат после проверки экрана' : '');
+        await fetch(`${origin}/api/decisions`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ id: saved.id, decision: saved.status, comment: note }),
+        });
+        await fetch(`${origin}/api/settings`, {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({ settings: { enabled: false } }),
+        });
+      }, { origin: root, idea: original, key: token });
+    }
+    await page.screenshot({ path: path.join(shotDir, 'gornilo-off.png') }).catch(() => {});
     await browser.close();
   }
 });

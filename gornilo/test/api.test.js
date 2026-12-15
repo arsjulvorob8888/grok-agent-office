@@ -506,3 +506,199 @@ test('клиент live.js кладёт ключ в Bearer', async () => {
   assert.equal(calls[0].opts.headers.Authorization, 'Bearer secret-token');
   assert.equal(client.contract, 'gornilo-live-1');
 });
+
+test('мозг сам раскладывает папки и не перебивает хозяина', async () => {
+  const { app, port } = await boot();
+  try {
+    const pack = await request(port, 'GET', '/api/brain/next', null, 'test-token');
+    const body = cycleBody(pack.json.cycleId);
+    body.verdicts.push({
+      title: 'Готовый прибор для смены',
+      verdict: 'ready',
+      reason: 'Законченная идея с ясным шагом и пользой для смены.',
+      scores: { novelty: 5, usefulness: 5, feasibility: 4, fit: 5, firstStep: 5 },
+    });
+    body.pitches.push({
+      title: 'Готовый прибор для смены',
+      essence: 'Короткий прибор, который закрывает смену целиком.',
+      task: 'Смена',
+      analysis: 'Разбор готов.',
+      pros: 'Ясно',
+      cons: 'Нужен час',
+      projects: 'Дежурство',
+      firstStep: 'Собрать чеклист.',
+      links: [{ title: 'Статья альфа', url: 'https://example.com/alpha' }],
+      inputs: ['science'],
+    });
+    body.verdicts.push({
+      title: 'Пазл без чертежа',
+      verdict: 'puzzle',
+      missing: 'нет чертежа крепления',
+      reason: 'Сильная мысль, но без чертежа её не собрать.',
+    });
+    const posted = await request(port, 'POST', '/api/brain/result', body, 'test-token');
+    assert.equal(posted.status, 200);
+    assert.equal(posted.json.ready, 1);
+    assert.equal(posted.json.puzzle, 1);
+    const state = await request(port, 'GET', '/api/state');
+    const ready = state.json.folders.ready.find((idea) => idea.title === 'Готовый прибор для смены');
+    assert.equal(ready.decidedBy, 'brain');
+    assert.equal(ready.decision, 'разложил мозг');
+    assert.match(ready.essence, /прибор/);
+    const puzzle = state.json.folders.puzzle.find((idea) => idea.title === 'Пазл без чертежа');
+    assert.equal(puzzle.missing, 'нет чертежа крепления');
+    assert.equal(puzzle.decidedBy, 'brain');
+    const owned = state.json.queue[0];
+    const locked = await request(port, 'POST', '/api/decisions', {
+      id: owned.id,
+      decision: 'ready',
+      comment: 'берём себе',
+    }, 'test-token');
+    assert.equal(locked.status, 200);
+    assert.equal(locked.json.decidedBy, 'owner');
+    const pack2 = await request(port, 'GET', '/api/brain/next', null, 'test-token');
+    const again = cycleBody(pack2.json.cycleId);
+    again.verdicts[0] = {
+      id: owned.id,
+      title: owned.title,
+      verdict: 'slag',
+      reason: 'Мозг хочет выкинуть, хотя хозяин уже оставил идею себе.',
+    };
+    again.pitches[0].title = owned.title;
+    const ignored = await request(port, 'POST', '/api/brain/result', again, 'test-token');
+    assert.equal(ignored.status, 200);
+    const after = await request(port, 'GET', '/api/state');
+    const still = after.json.folders.ready.find((idea) => idea.id === owned.id);
+    assert.equal(still.decidedBy, 'owner');
+    assert.equal(still.decision, 'Оставить');
+    assert.equal(still.status, 'ready');
+  } finally {
+    await app.close();
+  }
+});
+
+test('хозяин правит идею, переносит её и это уходит мозгу', async () => {
+  const { app, port } = await boot();
+  try {
+    const pack = await request(port, 'GET', '/api/brain/next', null, 'test-token');
+    await request(port, 'POST', '/api/brain/result', cycleBody(pack.json.cycleId), 'test-token');
+    const idea = (await request(port, 'GET', '/api/state')).json.queue[0];
+    const patched = await request(port, 'PATCH', `/api/pitch/${idea.id}`, {
+      title: 'Имя после правки хозяина',
+      comment: 'оставь суть, смени только имя',
+    }, 'test-token');
+    assert.equal(patched.status, 200);
+    const moved = await request(port, 'POST', '/api/decisions', {
+      id: idea.id,
+      decision: 'rework',
+      comment: 'добавь чертёж и верни',
+    }, 'test-token');
+    assert.equal(moved.status, 200);
+    const back = await request(port, 'POST', '/api/decisions', {
+      id: idea.id,
+      decision: 'queue',
+      comment: 'вернул в анкету',
+    }, 'test-token');
+    assert.equal(back.status, 200);
+    const slag = await request(port, 'POST', '/api/decisions', {
+      id: idea.id,
+      decision: 'slag',
+      comment: 'пока не надо, слишком сыро',
+    }, 'test-token');
+    assert.equal(slag.status, 200);
+    const restored = await request(port, 'POST', '/api/decisions', {
+      id: idea.id,
+      decision: 'ready',
+      comment: 'всё-таки берём',
+    }, 'test-token');
+    assert.equal(restored.status, 200);
+    const state = await request(port, 'GET', '/api/state');
+    assert.equal(state.json.folders.ready.find((item) => item.id === idea.id).title, 'Имя после правки хозяина');
+    const next = await request(port, 'GET', '/api/brain/next', null, 'test-token');
+    assert.equal(next.json.ownerNotes.some((note) => note.comment === 'всё-таки берём'), true);
+    assert.equal(next.json.ownerNotes.some((note) => (note.edits || []).some((edit) => edit.after === 'Имя после правки хозяина')), true);
+  } finally {
+    await app.close();
+  }
+});
+
+test('включённое Горнило будит подписанный вебхук один раз', async () => {
+  const calls = [];
+  const app = await createApp({
+    databaseUrl: '',
+    dataFile: tmpFile(),
+    token: 'test-token',
+    replayDelay: 0,
+    keeperMs: 60 * 60 * 1000,
+    webhookUrl: 'https://brain.example/hook',
+    webhookSigningSecret: 'sign-secret',
+    webhookFetch: async (url, opts) => {
+      calls.push({ url, signature: opts.headers['X-Gornilo-Signature'] });
+      return { status: 200 };
+    },
+    fetchImpl: async () => fakeFetch(),
+    llm: { configured: false, model: null, message: 'нет ключа нейросети' },
+  });
+  const port = await listen(app.server);
+  try {
+    const saved = await request(port, 'PUT', '/api/settings', {
+      settings: { enabled: true, pauseMinutes: 0 },
+    }, 'test-token');
+    assert.equal(saved.status, 200);
+    assert.equal(saved.json.settings.enabled, true);
+    assert.equal(saved.json.settings.pauseMinutes, 0);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, 'https://brain.example/hook');
+    assert.match(calls[0].signature, /^t=\d+,v1=[0-9a-f]+$/);
+    const state = await request(port, 'GET', '/api/state');
+    assert.equal(state.json.settings.enabled, true);
+    assert.equal(state.json.cycle.open, true);
+    assert.equal(state.json.cycle.today, 1);
+    assert.equal(state.json.nextCycleAt, null);
+    const off = await request(port, 'PUT', '/api/settings', { settings: { enabled: false } }, 'test-token');
+    assert.equal(off.status, 200);
+    const after = await request(port, 'GET', '/api/state');
+    assert.equal(after.json.settings.enabled, false);
+    assert.equal(after.json.nextCycleAt, null);
+    assert.equal(calls.length, 1);
+  } finally {
+    await app.close();
+  }
+});
+
+test('три ошибки подряд выключают Горнило, зависший цикл идёт дальше', async () => {
+  const app = await createApp({
+    databaseUrl: '',
+    dataFile: tmpFile(),
+    token: 'test-token',
+    replayDelay: 0,
+    keeperMs: 60 * 60 * 1000,
+    webhookUrl: 'https://brain.example/hook',
+    webhookSigningSecret: 'sign-secret',
+    webhookFetch: async () => ({ status: 500 }),
+    fetchImpl: async () => fakeFetch(),
+    llm: { configured: false, model: null, message: 'нет ключа нейросети' },
+  });
+  const port = await listen(app.server);
+  try {
+    await app.store.update((draft) => {
+      draft.settings.enabled = true;
+      draft.meta.cycleOpen = true;
+      draft.meta.cycleStartedAt = new Date(Date.now() - 21 * 60 * 1000).toISOString();
+    });
+    const hung = await app.tickKeeper(Date.now());
+    assert.equal(hung.action, 'retry');
+    assert.equal(app.store.read().meta.cycleErrors, 1);
+    assert.equal(app.store.read().meta.cycleOpen, false);
+    const retryAt = Date.parse(app.store.read().meta.nextCycleAt);
+    assert.ok(retryAt - Date.now() > 30 * 1000);
+    await app.tickKeeper(retryAt + 1000);
+    await app.tickKeeper(Date.parse(app.store.read().meta.nextCycleAt) + 1000);
+    const state = await request(port, 'GET', '/api/state');
+    assert.equal(state.json.settings.enabled, false);
+    assert.match(state.json.cycle.autoStop, /три цикла подряд/);
+    assert.equal(state.json.nextCycleAt, null);
+  } finally {
+    await app.close();
+  }
+});

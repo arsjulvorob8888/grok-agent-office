@@ -4,12 +4,23 @@ const { focusedLadder, newId, clipText } = require('./defaults');
 const { isNearDuplicate } = require('./novelty');
 const { isPublicHttp } = require('./feeds');
 const { collectInput, diversityLabel } = require('./pipeline');
+const { scheduleAfterCycle } = require('./keeper');
 
 const DECISION_LABEL = {
   ready: 'Оставить',
   puzzle: 'Пазл',
   later: 'Отложить',
   rework: 'Переделать',
+  archive: 'Отказ',
+};
+
+const MOVE_LABEL = {
+  queue: 'Анкета',
+  ready: 'Оставить',
+  puzzle: 'Пазл',
+  later: 'Отложить',
+  rework: 'Переделать',
+  slag: 'Шлак',
   archive: 'Отказ',
 };
 
@@ -60,9 +71,24 @@ function scoresOf(raw) {
 function verdictOf(value) {
   const text = String(value || '').toLowerCase();
   if (text === 'pass' || text === 'ok') return 'pass';
+  if (text === 'queue') return 'queue';
+  if (text === 'ready') return 'ready';
+  if (text === 'puzzle') return 'puzzle';
   if (text === 'rework') return 'rework';
   if (text === 'slag' || text === 'reject') return 'slag';
   return '';
+}
+
+function ownerLocked(idea) {
+  if (!idea || idea.status === 'archive') return false;
+  if (idea.status === 'rework') return false;
+  return idea.decidedBy === 'owner' || (idea.decidedBy !== 'brain' && Boolean(idea.decision));
+}
+
+function isOwnerTaste(idea) {
+  if (!idea || idea.decidedBy === 'brain') return false;
+  if (idea.decidedBy === 'owner') return true;
+  return Boolean(idea.decision) && Boolean(DECISION_LABEL[idea.status]);
 }
 
 function allowedSet(urls) {
@@ -126,7 +152,7 @@ async function buildPackage({ store, fetchImpl }) {
     };
   });
 
-  const taste = (state.ideas || []).filter((idea) => DECISION_LABEL[idea.status] && idea.status !== 'slag').slice(-12).map((idea) => ({
+  const taste = (state.ideas || []).filter(isOwnerTaste).slice(-12).map((idea) => ({
     decision: idea.decision || DECISION_LABEL[idea.status],
     status: idea.status,
     title: idea.title,
@@ -135,6 +161,27 @@ async function buildPackage({ store, fetchImpl }) {
   const tasteText = taste.length
     ? taste.map((row) => `${row.decision}: «${row.title}». ${row.comment}`.trim()).join('\n')
     : 'Хозяин ещё не оставлял решений.';
+  const rework = (state.ideas || []).filter((idea) => idea.status === 'rework').slice(-12).map((idea) => ({
+    id: idea.id,
+    title: idea.title,
+    essence: idea.essence || '',
+    comment: idea.comment || '',
+    reworkNote: idea.reworkNote || idea.comment || '',
+    decidedBy: idea.decidedBy || '',
+    links: Array.isArray(idea.links) ? idea.links.filter((link) => link && isPublicHttp(link.url)) : [],
+  }));
+  const ownerNotes = (state.ideas || []).filter((idea) => {
+    const edits = (idea.ownerEdits || []).filter((row) => !row.by || row.by === 'owner');
+    return edits.length || (idea.comments && idea.comments.length) || idea.reworkNote || (idea.decidedBy === 'owner' && idea.comment);
+  }).slice(-20).map((idea) => ({
+    id: idea.id,
+    title: idea.title,
+    status: idea.status,
+    comment: idea.comment || '',
+    reworkNote: idea.reworkNote || '',
+    comments: (idea.comments || []).slice(-5),
+    edits: (idea.ownerEdits || []).filter((row) => !row.by || row.by === 'owner').slice(-8),
+  }));
   const knownTitles = [...new Set((state.ideas || []).map((idea) => idea.title).filter(Boolean))].slice(-300);
   const focused = focusedLadder(settings);
   const cycleId = newId();
@@ -158,6 +205,8 @@ async function buildPackage({ store, fetchImpl }) {
     focused,
     inputs,
     loopBack,
+    rework,
+    ownerNotes,
     taste,
     tasteText,
     knownTitles,
@@ -192,7 +241,8 @@ async function applyResult({ store, body, emit, delayMs = 0 }) {
   const inputIds = new Set((state.settings.inputs || []).map((item) => item.id));
   const now = new Date().toISOString();
   const created = [];
-  const rejected = new Set();
+  const updates = [];
+  const placed = new Set();
 
   for (const row of verdicts) {
     if (!row || typeof row !== 'object' || !row.title) {
@@ -204,29 +254,59 @@ async function applyResult({ store, body, emit, delayMs = 0 }) {
       warnings.push(`Неизвестный вердикт у «${clipText(row.title, 80)}».`);
       continue;
     }
+    if (verdict === 'pass' || verdict === 'queue') continue;
+    const title = clipText(row.title, 140);
     const reason = clipText(row.reason, 2000);
     if ((verdict === 'slag' || verdict === 'rework') && reason.length < 20) {
-      warnings.push(`«${clipText(row.title, 80)}» не записан: у отказа и переделки нужна полная причина.`);
+      warnings.push(`«${title}» не записан: у отказа и переделки нужна полная причина.`);
       continue;
     }
-    if (verdict === 'pass') continue;
-    const title = clipText(row.title, 140);
-    rejected.add(norm(title));
-    const idea = blankIdea({
-      title,
-      essence: clipText(row.spark || row.essence || '', 800),
-      reason,
-      scores: scoresOf(row.scores),
-      status: verdict === 'rework' ? 'rework' : 'slag',
-      ladderId: ladderIds.has(row.ladderId) ? row.ladderId : '',
-      links: cleanLinks(row.links, allowed, warnings, title),
-      now,
-    });
-    if (isNearDuplicate(idea, state.ideas.concat(created))) {
-      warnings.push(`Повтор не записан: «${title}».`);
+    const missing = clipText(row.missing, 400);
+    if (verdict === 'puzzle' && missing.length < 3) {
+      warnings.push(`«${title}» не в пазлы: не сказано, чего не хватает.`);
       continue;
     }
-    created.push(idea);
+    const existing = findExisting(state.ideas, row);
+    if (existing && ownerLocked(existing)) {
+      warnings.push(`«${title}» не тронут: это решение хозяина.`);
+      placed.add(norm(title));
+      continue;
+    }
+    const scores = row.scores ? scoresOf(row.scores) : scoresOf(null);
+    if (existing) {
+      updates.push({
+        id: existing.id,
+        title,
+        patch: {
+          status: verdict,
+          reason,
+          missing: verdict === 'puzzle' ? missing : (existing.missing || ''),
+          scores: row.scores ? scores : (existing.scores || scores),
+          decidedBy: 'brain',
+          decision: 'разложил мозг',
+        },
+      });
+    } else {
+      const idea = blankIdea({
+        title,
+        essence: clipText(row.spark || row.essence || '', 800),
+        reason,
+        missing: verdict === 'puzzle' ? missing : '',
+        scores,
+        status: verdict,
+        decidedBy: 'brain',
+        decision: 'разложил мозг',
+        ladderId: ladderIds.has(row.ladderId) ? row.ladderId : '',
+        links: cleanLinks(row.links, allowed, warnings, title),
+        now,
+      });
+      if (isNearDuplicate(idea, state.ideas.concat(created))) {
+        warnings.push(`Повтор не записан: «${title}».`);
+        continue;
+      }
+      created.push(idea);
+    }
+    placed.add(norm(title));
   }
 
   let queued = 0;
@@ -238,11 +318,36 @@ async function applyResult({ store, body, emit, delayMs = 0 }) {
       warnings.push('Питч без названия или сути пропущен.');
       continue;
     }
-    if (rejected.has(norm(title))) {
-      warnings.push(`«${title}» не попал в очередь: отсев его отклонил.`);
+    if (placed.has(norm(title))) {
+      const fresh = created.find((idea) => norm(idea.title) === norm(title));
+      const update = updates.find((item) => norm(item.title) === norm(title));
+      const target = fresh || (update && update.patch);
+      if (target) {
+        target.essence = essence;
+        target.task = clipText(row.task, 200);
+        target.analysis = clipText(row.analysis, 800);
+        target.pros = clipText(row.pros, 400);
+        target.cons = clipText(row.cons, 400);
+        target.projects = clipText(row.projects, 400);
+        target.firstStep = clipText(row.firstStep, 400);
+        const links = cleanLinks(row.links, allowed, warnings, title);
+        if (links.length) target.links = links;
+        if (row.scores) target.scores = scoresOf(row.scores);
+        if (Array.isArray(row.inputs)) {
+          target.inputs = row.inputs.filter((id) => inputIds.has(id)).slice(0, 5);
+        }
+      }
+      const mark = verdicts.find((item) => item && norm(item.title) === norm(title));
+      const markVerdict = mark ? verdictOf(mark.verdict) : '';
+      if (markVerdict === 'slag' || markVerdict === 'rework') {
+        warnings.push(`«${title}» не попал в очередь: отсев его отклонил.`);
+      }
       continue;
     }
-    const passed = verdicts.find((item) => item && verdictOf(item.verdict) === 'pass' && norm(item.title) === norm(title));
+    const passed = verdicts.find((item) => {
+      const kind = item && verdictOf(item.verdict);
+      return (kind === 'pass' || kind === 'queue') && norm(item.title) === norm(title);
+    });
     const idea = blankIdea({
       title,
       essence,
@@ -273,20 +378,26 @@ async function applyResult({ store, body, emit, delayMs = 0 }) {
   }
 
   await store.update((draft) => {
+    for (const update of updates) {
+      const idea = draft.ideas.find((item) => item.id === update.id && item.status !== 'archive');
+      if (!idea || ownerLocked(idea)) continue;
+      Object.assign(idea, update.patch);
+      idea.updatedAt = now;
+    }
     draft.ideas.push(...created);
     if (draft.ideas.length > 500) draft.ideas.splice(0, draft.ideas.length - 500);
     draft.meta.ticks += 1;
     draft.meta.lastAt = now;
     draft.meta.lastError = null;
-    draft.meta.running = false;
     draft.meta.requestedAt = null;
-    draft.meta.thinking = false;
     draft.meta.lastWebhookAt = null;
     draft.meta.lastBrainAt = now;
     delete draft.meta.brain;
+    scheduleAfterCycle(draft, Date.parse(now));
   });
 
-  const events = replayEvents({ grains, crossings, editor, created, warnings });
+  const shown = created.concat(updates.map((item) => ({ title: item.title, ...item.patch })));
+  const events = replayEvents({ grains, crossings, editor, created: shown, warnings });
   for (const event of events) {
     await emit(event);
     if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
@@ -294,11 +405,23 @@ async function applyResult({ store, body, emit, delayMs = 0 }) {
   return {
     ok: true,
     queued,
-    slag: created.filter((idea) => idea.status === 'slag').length,
-    rework: created.filter((idea) => idea.status === 'rework').length,
+    ready: shown.filter((idea) => idea.status === 'ready').length,
+    puzzle: shown.filter((idea) => idea.status === 'puzzle').length,
+    slag: shown.filter((idea) => idea.status === 'slag').length,
+    rework: shown.filter((idea) => idea.status === 'rework').length,
     dropped: warnings.filter((line) => line.startsWith('Повтор')).length,
     warnings,
   };
+}
+
+function findExisting(ideas, row) {
+  const open = (ideas || []).filter((idea) => idea.status !== 'archive');
+  if (row.id) {
+    const byId = open.find((idea) => idea.id === row.id);
+    if (byId) return byId;
+  }
+  const title = norm(row.title);
+  return open.find((idea) => norm(idea.title) === title) || null;
 }
 
 function blankIdea(fields) {
@@ -316,8 +439,10 @@ function blankIdea(fields) {
     links: fields.links || [],
     scores: fields.scores || null,
     reason: fields.reason || '',
+    missing: fields.missing || '',
     comment: '',
-    decision: '',
+    decision: fields.decision || '',
+    decidedBy: fields.decidedBy || '',
     ladderId: fields.ladderId || '',
     inputs: fields.inputs || [],
     createdAt: fields.now,
@@ -352,6 +477,10 @@ function replayEvents({ grains, crossings, editor, created, warnings }) {
       events.push({ type: 'judge', message: `Шлак: «${idea.title}». ${idea.reason}` });
     } else if (idea.status === 'rework') {
       events.push({ type: 'judge', message: `Переделать: «${idea.title}». ${idea.reason}` });
+    } else if (idea.status === 'ready') {
+      events.push({ type: 'judge', message: `Готовые: «${idea.title}». разложил мозг.` });
+    } else if (idea.status === 'puzzle') {
+      events.push({ type: 'judge', message: `Пазлы: «${idea.title}». не хватает: ${idea.missing}` });
     }
   }
   for (const row of editor) {
@@ -412,15 +541,21 @@ async function moveToSlag({ store, id, reason, emit }) {
   const text = clipText(reason, 2000);
   if (!text) throw new HttpError(400, 'Нужна причина шлака.');
   let idea = null;
+  let locked = false;
   await store.update((draft) => {
     idea = findOpenIdea(draft, id);
-    if (!idea || OWNER_FOLDERS.has(idea.status)) return;
+    if (!idea) return;
+    if (ownerLocked(idea) || OWNER_FOLDERS.has(idea.status)) {
+      locked = true;
+      return;
+    }
     idea.status = 'slag';
     idea.reason = text;
+    idea.decidedBy = 'brain';
     idea.updatedAt = new Date().toISOString();
   });
   if (!idea) throw new HttpError(404, 'Идея не найдена.');
-  if (OWNER_FOLDERS.has(idea.status)) {
+  if (locked) {
     throw new HttpError(409, 'Решение хозяина не меняется через шлак.');
   }
   await emit({ type: 'judge', message: `Мозг перенёс в шлак: «${idea.title}». ${text}` });
@@ -431,7 +566,7 @@ async function patchPitch({ store, id, body, emit }) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw new HttpError(400, 'Нужен JSON-объект правки.');
   }
-  const keys = Object.keys(TEXT_FIELDS).concat(['links', 'scores']);
+  const keys = Object.keys(TEXT_FIELDS).concat(['links', 'scores', 'comment']);
   if (!keys.some((key) => body[key] !== undefined)) {
     throw new HttpError(400, 'Нет полей для правки.');
   }
@@ -444,6 +579,8 @@ async function patchPitch({ store, id, body, emit }) {
   if (next.title === '') throw new HttpError(400, 'Название не может быть пустым.');
   if (body.links !== undefined) next.links = editableLinks(body.links);
   if (body.scores !== undefined) next.scores = scoresOf(body.scores);
+  if (typeof body.comment === 'string') next.comment = clipText(body.comment, 1000);
+  const by = body.by === 'brain' ? 'brain' : 'owner';
 
   let idea = null;
   const changes = [];
@@ -457,7 +594,26 @@ async function patchPitch({ store, id, body, emit }) {
       changes.push({ field, before, after: value });
       idea[field] = value;
     }
-    if (changes.length) idea.updatedAt = new Date().toISOString();
+    if (changes.length) {
+      const at = new Date().toISOString();
+      idea.updatedAt = at;
+      idea.ownerEdits = Array.isArray(idea.ownerEdits) ? idea.ownerEdits : [];
+      for (const change of changes) {
+        if (change.field === 'comment' && change.after) {
+          idea.comments = Array.isArray(idea.comments) ? idea.comments : [];
+          idea.comments.push({ at, text: change.after, by });
+          if (idea.comments.length > 30) idea.comments.splice(0, idea.comments.length - 30);
+        }
+        idea.ownerEdits.push({
+          at,
+          field: change.field,
+          before: preview(change.before),
+          after: preview(change.after),
+          by,
+        });
+      }
+      if (idea.ownerEdits.length > 40) idea.ownerEdits.splice(0, idea.ownerEdits.length - 40);
+    }
   });
   if (!idea) throw new HttpError(404, 'Идея не найдена.');
   if (changes.length) {
@@ -477,6 +633,7 @@ async function patchPitch({ store, id, body, emit }) {
 
 module.exports = {
   DECISION_LABEL,
+  MOVE_LABEL,
   HttpError,
   buildPackage,
   applyResult,

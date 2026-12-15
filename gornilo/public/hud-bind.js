@@ -161,10 +161,10 @@
     const slagNode = document.querySelector('#gx-ov .gx-bin.slag');
     const storeNode = document.querySelector('#gx-ov .gx-bin:not(.slag)');
     if (slagNode) {
-      slagNode.innerHTML = `<div class="bh">ШЛАК<b>${slag.length}</b></div><ul>${slag.slice(-3).map((idea) => `<li><span class="n">${esc(idea.title)}</span><i>${esc(idea.reason || '')}</i></li>`).join('')}</ul>`;
+      slagNode.innerHTML = `<div class="bh">ШЛАК<b>${slag.length}</b></div><ul>${slag.slice(-3).map((idea) => `<li data-live-id="${esc(idea.id)}"><span class="n">${esc(idea.title)}</span><i>${esc(idea.reason || '')}</i></li>`).join('')}</ul>`;
     }
     if (storeNode) {
-      storeNode.innerHTML = `<div class="bh">СКЛАД<b>${rework.length}</b></div><ul>${rework.slice(-3).map((idea) => `<li>${esc(idea.title)}</li>`).join('')}</ul>`;
+      storeNode.innerHTML = `<div class="bh">СКЛАД<b>${rework.length}</b></div><ul>${rework.slice(-3).map((idea) => `<li data-live-id="${esc(idea.id)}">${esc(idea.title)}</li>`).join('')}</ul>`;
     }
   }
 
@@ -357,7 +357,9 @@
     const inputs = list(idea.inputs);
     const parents = parentsOf(idea);
     const nearest = nearestInFolders(idea);
-    const status = idea.decision || STATUS_LABEL[idea.status] || 'нет данных';
+    const status = idea.decidedBy === 'brain'
+      ? `разложил мозг${idea.missing ? ` · не хватает: ${idea.missing}` : ''}`
+      : (idea.decision || STATUS_LABEL[idea.status] || 'нет данных');
     if (titleNode) titleNode.textContent = `${idea.title}${versionSuffix(idea)}`;
     write('c-auto', '· живая идея');
     write('c-stg', status);
@@ -403,6 +405,7 @@
     paintCard();
     paintChrome();
     paintRun();
+    paintSwitch();
   }
 
   function paintRun() {
@@ -424,21 +427,160 @@
     else status.textContent = online ? 'онлайн' : 'нет связи с сервером';
   }
 
+  function workForm(idea) {
+    if (!idea) return '<p>Нет идеи.</p>';
+    const mark = idea.decidedBy === 'brain' ? 'разложил мозг' : (idea.decidedBy === 'owner' ? 'решил хозяин' : '');
+    const fields = [
+      ['title', 'Название'],
+      ['essence', 'Суть'],
+      ['task', 'Задача'],
+      ['analysis', 'Анализ'],
+      ['pros', 'Плюсы'],
+      ['cons', 'Минусы'],
+      ['projects', 'Проекты'],
+      ['firstStep', 'Первый шаг'],
+    ].map(([key, label]) => `<label style="display:block;margin-top:8px">${label}<textarea data-field="${key}" style="width:100%;min-height:52px;background:#0d1a1e;color:#eaf7f8;border:1px solid rgba(62,230,216,.35);padding:8px">${esc(idea[key] || '')}</textarea></label>`).join('');
+    const links = list(idea.links).map((link) => link.url).join('\n');
+    const moves = [
+      ['queue', 'Анкета'],
+      ['ready', 'Готовые'],
+      ['puzzle', 'Пазлы'],
+      ['later', 'Отложено'],
+      ['rework', 'Переделать'],
+      ['slag', 'Шлак'],
+    ].map(([id, label]) => `<button type="button" data-move="${id}">${label}</button>`).join('');
+    return `<p>${esc(STATUS_LABEL[idea.status] || idea.status)}${mark ? ` · ${mark}` : ''}${idea.missing ? ` · не хватает: ${esc(idea.missing)}` : ''}</p>
+      ${fields}
+      <label style="display:block;margin-top:8px">Ссылки, по одной в строке<textarea data-field="links" style="width:100%;min-height:52px;background:#0d1a1e;color:#eaf7f8;border:1px solid rgba(62,230,216,.35);padding:8px">${esc(links)}</textarea></label>
+      <label style="display:block;margin-top:8px">Комментарий<textarea data-field="comment" style="width:100%;min-height:52px;background:#0d1a1e;color:#eaf7f8;border:1px solid rgba(62,230,216,.35);padding:8px">${esc(idea.comment || '')}</textarea></label>
+      <p><button type="button" data-save="${esc(idea.id)}">Сохранить</button></p>
+      <div style="display:flex;flex-wrap:wrap;gap:6px">${moves}</div>`;
+  }
+
+  function formBody(root) {
+    const body = {};
+    root.querySelectorAll('[data-field]').forEach((node) => {
+      const key = node.getAttribute('data-field');
+      if (key === 'links') {
+        body.links = node.value.split('\n').map((line) => line.trim()).filter(Boolean).map((url) => ({ title: url, url }));
+      } else body[key] = node.value;
+    });
+    return body;
+  }
+
+  async function saveWork(id, root) {
+    const body = formBody(root);
+    await live.patchPitch(id, body);
+    showToast('Принято. Правка сохранена', 'ok');
+    await refresh();
+  }
+
+  async function moveWork(id, decision, root) {
+    const comment = (root.querySelector('[data-field="comment"]') || {}).value || '';
+    if ((decision === 'rework' || decision === 'slag') && !comment.trim()) {
+      showToast('Ошибка. Напиши, зачем переделка или шлак.', 'bad');
+      return;
+    }
+    await live.decide(id, decision, comment);
+    showToast('Принято. Идея перенесена', 'ok');
+    await refresh();
+    const idea = allIdeas().find((item) => item.id === id);
+    if (idea) {
+      window.GorniloLiveIdea = idea;
+      openLivePitch();
+    }
+  }
+
+  function bindWork(root) {
+    const save = root.querySelector('[data-save]');
+    if (save) save.onclick = () => saveWork(save.getAttribute('data-save'), root).catch((error) => showToast(`Ошибка. ${error.message}`, 'bad'));
+    root.querySelectorAll('[data-move]').forEach((button) => {
+      button.onclick = () => moveWork(save ? save.getAttribute('data-save') : '', button.getAttribute('data-move'), root).catch((error) => showToast(`Ошибка. ${error.message}`, 'bad'));
+    });
+  }
+
   function openLivePitch() {
     const idea = window.GorniloLiveIdea;
     let node = $('gx-pg');
     if (!node) {
       node = document.createElement('div');
-    node.id = 'gx-pg';
-    node.className = 'gx-pg on';
+      node.id = 'gx-pg';
+      node.className = 'gx-pg on';
       node.setAttribute('role', 'dialog');
       document.body.appendChild(node);
     }
     node.hidden = false;
-    node.innerHTML = `<div class="pg-in"><button type="button" class="pg-x" aria-label="Закрыть питч">✕</button><div class="pg-h"><span class="pg-tag">ПИТЧ ИДЕИ</span><h3>${esc(idea ? idea.title : '')}</h3></div>${renderPitch(idea)}<div class="pg-b"><button type="button" class="pg-x2">Закрыть</button></div></div>`;
+    node.className = 'gx-pg on';
+    node.innerHTML = `<div class="pg-in"><button type="button" class="pg-x" aria-label="Закрыть питч">✕</button><div class="pg-h"><span class="pg-tag">ПИТЧ ИДЕИ</span><h3>${esc(idea ? idea.title : '')}</h3></div>${renderPitch(idea)}<div id="g-work">${workForm(idea)}</div><div class="pg-b"><button type="button" class="pg-x2">Закрыть</button></div></div>`;
     node.querySelectorAll('.pg-x, .pg-x2').forEach((button) => {
       button.onclick = () => { node.remove(); };
     });
+    const work = node.querySelector('#g-work');
+    if (work) bindWork(work);
+  }
+
+  const HELP_STEPS = [
+    'Включи Горнило переключателем в шапке. Пока он включён, идеи идут одна за другой.',
+    'Слева выбери входы и направление лестницы.',
+    'Сильные идеи мозг сам кладёт в Готовые и Пазлы — на них написано «разложил мозг». В Анкете лежат те, где нужен твой ответ.',
+    'Открой идею в любой папке. Правь текст, напиши комментарий, перенеси в другую папку или верни из Шлака. Сохраняется сразу.',
+    'Готовые — можно делать. Пазлы — не хватает куска. Отложено — не сейчас. Переделать — мозг поправит по твоей заметке. Шлак — отказ. Склад — ждут пару для переделки.',
+    'Выключи Горнило, когда хватит. Если три цикла подряд сломаются, оно выключится само и напишет почему.',
+  ];
+
+  function closeHelp() {
+    const node = $('g-help-box');
+    if (node) node.hidden = true;
+    try { localStorage.setItem('gornilo-help-seen', '1'); } catch (e) { /* приватный режим */ }
+  }
+
+  function openHelp() {
+    let node = $('g-help-box');
+    if (!node) {
+      node = document.createElement('div');
+      node.id = 'g-help-box';
+      node.style.cssText = 'position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.62);display:flex;align-items:flex-start;justify-content:center;padding:48px 16px';
+      document.body.appendChild(node);
+    }
+    node.hidden = false;
+    node.innerHTML = `<div id="g-help-card" style="width:min(640px,100%);background:#0c161b;border:1px solid #ffb547;padding:20px 20px 24px;position:relative;max-height:calc(100vh - 96px);overflow:auto"><button type="button" id="g-help-x" aria-label="Закрыть" style="position:absolute;top:8px;right:8px;width:36px;height:36px;background:transparent;color:#ffb547;border:1px solid rgba(255,181,71,.5)">✕</button><h2 style="margin:0 0 12px;letter-spacing:.08em">Как работать</h2><ol style="margin:0;padding-left:20px;line-height:1.45">${HELP_STEPS.map((step) => `<li style="margin:8px 0">${step}</li>`).join('')}</ol></div>`;
+    node.onclick = (event) => { if (event.target === node) closeHelp(); };
+    const close = $('g-help-x');
+    if (close) close.onclick = closeHelp;
+  }
+
+  function paintSwitch() {
+    const settings = (state && state.settings) || {};
+    const cycle = (state && state.cycle) || {};
+    const power = $('g-power');
+    const line = $('g-cycle');
+    const wait = $('g-wait');
+    if (power) {
+      const on = settings.enabled === true;
+      power.textContent = on ? 'Горнило включено' : 'Горнило выключено';
+      power.setAttribute('aria-pressed', on ? 'true' : 'false');
+      power.style.background = on ? '#145c45' : '#3a2422';
+      power.style.color = on ? '#d8ffe8' : '#ffb4ae';
+      power.style.border = on ? '1px solid #4be39a' : '1px solid #ff6b5e';
+    }
+    if (line) {
+      if (cycle.autoStop && !settings.enabled) line.textContent = cycle.autoStop;
+      else if (settings.enabled && (cycle.open || cycle.thinking || cycle.running)) line.textContent = `идёт цикл ${Math.max(cycle.today || 0, 1)} за сегодня`;
+      else if (settings.enabled && state && state.nextCycleAt) {
+        const left = Date.parse(state.nextCycleAt) - Date.now();
+        if (left > 1000) {
+          const seconds = Math.ceil(left / 1000);
+          const mm = String(Math.floor(seconds / 60)).padStart(2, '0');
+          const ss = String(seconds % 60).padStart(2, '0');
+          line.textContent = `следующий цикл через ${mm}:${ss}`;
+        } else line.textContent = 'сейчас начнётся следующий цикл';
+      } else line.textContent = '';
+    }
+    if (wait && state) {
+      const queue = list(state.queue);
+      wait.textContent = `ждут твоего решения: ${queue.length}`;
+      wait.dataset.id = queue[0] ? queue[0].id : '';
+    }
   }
 
   function openDialog(html) {
@@ -452,7 +594,7 @@
 
   function ideaLines(ideas) {
     return ideas.length
-      ? `<ol>${ideas.map((idea) => `<li data-live-id="${esc(idea.id)}"><b>${esc(idea.title)}</b>${idea.reason ? `<small> · ${esc(idea.reason)}</small>` : ''}</li>`).join('')}</ol>`
+      ? `<ol>${ideas.map((idea) => `<li data-live-id="${esc(idea.id)}"><b>${esc(idea.title)}</b>${idea.decidedBy === 'brain' ? '<small> · разложил мозг</small>' : ''}${idea.reason ? `<small> · ${esc(idea.reason)}</small>` : ''}</li>`).join('')}</ol>`
       : '<p>Пусто.</p>';
   }
 
@@ -653,7 +795,7 @@
     if (header && !$('live-run')) {
       const bar = document.createElement('div');
       bar.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px';
-      bar.innerHTML = '<button type="button" id="live-run">Запустить цикл</button><button type="button" id="live-key" style="background:transparent;color:#3ee6d8;border:1px solid rgba(80,220,210,.4)">Ключ</button><a href="/simple">Простой вид</a><a href="/theory">Теория</a><span id="live-status" style="color:#8fb0b4"></span>';
+      bar.innerHTML = '<button type="button" id="g-power" aria-pressed="false" style="font-size:18px;font-weight:800;padding:10px 16px;background:#3a2422;color:#ffb4ae;border:1px solid #ff6b5e">Горнило выключено</button><button type="button" id="g-help" aria-label="Как работать" style="width:44px;height:44px;font-size:22px;background:transparent;color:#ffb547;border:1px solid rgba(255,181,71,.6)">?</button><strong id="g-cycle" style="color:#ffd98a"></strong><a href="#gx-q" id="g-wait" style="color:#ffb547;font-weight:800">ждут твоего решения: 0</a><button type="button" id="live-run">Запустить цикл</button><button type="button" id="live-key" style="background:transparent;color:#3ee6d8;border:1px solid rgba(80,220,210,.4)">Ключ</button><a href="/simple">Простой вид</a><a href="/theory">Теория</a><span id="live-status" style="color:#8fb0b4"></span>';
       header.appendChild(bar);
     }
     if (!$('live-replay')) {
@@ -671,6 +813,37 @@
       box.style.cssText = 'width:100%;margin-top:6px;background:#0d1a1e;color:#eaf7f8;border:1px solid rgba(62,230,216,.35);border-radius:3px;padding:8px';
       $('c-dec').appendChild(box);
     }
+    $('g-power').addEventListener('click', () => {
+      if (!state) return;
+      const settings = structuredClone(state.settings);
+      settings.enabled = settings.enabled !== true;
+      live.saveSettings(settings).then(refresh).catch((error) => showToast(`Ошибка. ${error.message}`, 'bad'));
+    });
+    $('g-help').addEventListener('click', openHelp);
+    $('g-wait').addEventListener('click', (event) => {
+      event.preventDefault();
+      const id = event.currentTarget.dataset.id;
+      const idea = allIdeas().find((item) => item.id === id) || list(state && state.queue)[0];
+      if (!idea) return;
+      selectedId = idea.id;
+      window.GorniloLiveIdea = idea;
+      paintCard();
+      const queue = $('gx-q');
+      if (queue) queue.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      openLivePitch();
+    });
+    setInterval(paintSwitch, 1000);
+    try {
+      if (localStorage.getItem('gornilo-help-seen') !== '1') openHelp();
+    } catch (e) { /* память браузера закрыта */ }
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      const help = $('g-help-box');
+      if (help && !help.hidden) {
+        closeHelp();
+        event.stopPropagation();
+      }
+    }, true);
     $('live-run').addEventListener('click', onRun);
     $('live-key').addEventListener('click', async () => {
       const value = window.prompt('Ключ хозяина', live.getToken() || '');
@@ -701,8 +874,11 @@
       const row = event.target.closest && event.target.closest('[data-live-id]');
       if (row && state) {
         selectedId = row.getAttribute('data-live-id');
+        const idea = allIdeas().find((item) => item.id === selectedId);
+        if (idea) window.GorniloLiveIdea = idea;
         paintCard();
         paintQueue();
+        if (idea && event.target.closest('#dlg, .gx-bin')) openLivePitch();
       }
       if (event.target.closest && event.target.closest('#q-nx')) {
         const queue = list(state && state.queue);
@@ -763,7 +939,7 @@
         paintJournal();
         noteLiveEvent(event);
       }
-      if (event.type === 'done' || event.type === 'queue' || event.type === 'judge' || event.type === 'editor') {
+      if (event.type === 'done' || event.type === 'queue' || event.type === 'judge' || event.type === 'editor' || event.type === 'request' || event.type === 'decision') {
         refresh().catch(() => {});
       }
     }, (status) => {

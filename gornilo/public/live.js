@@ -69,6 +69,7 @@
       addNote: (text) => send('POST', '/api/notes', { text }),
       deleteNote: (id) => send('DELETE', `/api/notes/${encodeURIComponent(id)}`),
       decide: (id, decision, comment) => send('POST', '/api/decisions', { id, decision, comment: comment || '' }),
+      patchPitch: (id, body) => send('PATCH', `/api/pitch/${encodeURIComponent(id)}`, body),
       checkToken: (value) => send('POST', '/api/auth/check', { token: value }, value),
       brainNext: () => send('GET', '/api/brain/next'),
       brainResult: (body) => send('POST', '/api/brain/result', body),
