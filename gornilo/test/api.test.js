@@ -202,6 +202,47 @@ test('внешний мозг: пакет, очередь, шлак, повто�
   }
 });
 
+test('заявка на цикл копится один раз и снимается мозгом', async () => {
+  const { app, port } = await boot();
+  try {
+    const first = await request(port, 'POST', '/api/cycle', {}, 'test-token');
+    assert.equal(first.status, 200);
+    assert.equal(first.json.already, false);
+    assert.match(first.json.message, /Заявка на цикл принята в \d{2}:\d{2} МСК\. Цикл считает внешний мозг \(Путин\), ближайший запуск — \d{2}:00 МСК\. Идеи появятся в очереди решений\./);
+    const hour = Number(first.json.message.match(/ближайший запуск — (\d{2}):00/)[1]);
+    assert.ok([9, 11, 13, 15, 17, 19, 21, 23].includes(hour));
+    const state = await request(port, 'GET', '/api/state');
+    assert.equal(state.json.cycle.requestedAt, first.json.requestedAt);
+    assert.equal(state.json.cycle.nextRunLabel, `${String(hour).padStart(2, '0')}:00`);
+    assert.equal(state.json.events.filter((event) => event.message === 'Хозяин запросил цикл').length, 1);
+
+    const second = await request(port, 'POST', '/api/cycle', {}, 'test-token');
+    assert.equal(second.json.already, true);
+    assert.equal(second.json.requestedAt, first.json.requestedAt);
+    assert.match(second.json.message, /^Заявка уже принята в \d{2}:\d{2} МСК\.$/);
+    const repeated = await request(port, 'GET', '/api/state');
+    assert.equal(repeated.json.events.filter((event) => event.message === 'Хозяин запросил цикл').length, 1);
+
+    const pack = await request(port, 'GET', '/api/brain/next', null, 'test-token');
+    assert.equal((await request(port, 'GET', '/api/state')).json.cycle.requestedAt, null);
+
+    const redo = await request(port, 'POST', '/api/cycle', {}, 'test-token');
+    assert.equal(redo.json.already, false);
+    const result = await request(port, 'POST', '/api/brain/result', {
+      cycleId: pack.json.cycleId,
+      grains: [],
+      crossings: [],
+      verdicts: [],
+      editor: [],
+      pitches: [],
+    }, 'test-token');
+    assert.equal(result.status, 200);
+    assert.equal((await request(port, 'GET', '/api/state')).json.cycle.requestedAt, null);
+  } finally {
+    await app.close();
+  }
+});
+
 test('внутренний адрес не запрашивается, цикл без ключа не падает', async () => {
   let calls = 0;
   const app = await createApp({
@@ -228,7 +269,7 @@ test('внутренний адрес не запрашивается, цикл 
     const cycle = await request(port, 'POST', '/api/cycle', {}, 'test-token');
     assert.equal(cycle.status, 200);
     assert.equal(cycle.json.missingKey, true);
-    assert.match(cycle.json.message, /нет ключа нейросети/);
+    assert.match(cycle.json.message, /Заявка на цикл принята/);
   } finally {
     await app.close();
   }

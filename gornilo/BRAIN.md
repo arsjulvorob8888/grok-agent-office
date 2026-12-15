@@ -6,6 +6,8 @@
 
 Сначала `GET /api/brain/next`. Потом один `POST /api/brain/result` с тем же `cycleId`. Повтор того же пакета отвечает `409`.
 
+Кнопка «Запустить цикл» без ключа нейросети только оставляет заявку (`cycle.requestedAt`). Успешные `GET /api/brain/next` и `POST /api/brain/result` эту заявку снимают. Часы запуска задаёт `BRAIN_SCHEDULE` (по умолчанию 9, 11, 13, 15, 17, 19, 21, 23 МСК).
+
 ## GET /api/brain/next
 
 Ответ `200`:

@@ -16,6 +16,13 @@ button.ghost{background:transparent;color:var(--tq);border:1px solid var(--line)
 button.warn{background:var(--amb)}
 button.bad{background:var(--red);color:#fff}
 button:disabled{opacity:.45;cursor:default}
+.spin{display:inline-block;width:12px;height:12px;margin-right:6px;border:2px solid rgba(7,16,20,.35);border-top-color:#071014;border-radius:50%;vertical-align:-2px;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:8;width:min(640px,calc(100% - 32px));border:1px solid var(--tq);background:#102226;padding:16px 44px 16px 16px;border-radius:4px;box-shadow:0 12px 40px rgba(0,0,0,.45);cursor:pointer}
+.toast.warn{border-color:var(--amb)}
+.toast.bad{border-color:var(--red)}
+.toast p{margin:0;font-size:16px}
+.toast .x{top:8px;right:8px}
 input,select,textarea{width:100%;background:#0d1a1e;border:1px solid rgba(62,230,216,.35);border-radius:3px;padding:8px;color:#eaf7f8}
 textarea{min-height:72px;resize:vertical}
 .mono{font-family:Consolas,"Courier New",monospace}
@@ -92,6 +99,10 @@ a{color:var(--tq)}
   </div>
   <p class="muted" id="note" style="margin-top:14px"></p>
 </div>
+<div id="toast" class="toast" hidden>
+  <button type="button" class="x" data-toast-x aria-label="Закрыть">✕</button>
+  <p id="toast-text"></p>
+</div>
 <div id="modal" hidden><div class="sheet" id="sheet"></div></div>
 <script src="/live.js"></script>
 <script>
@@ -123,6 +134,8 @@ let state = null;
 let queueIndex = 0;
 let stream;
 let editingId = null;
+let launching = false;
+let toastTimer = null;
 
 function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -138,6 +151,22 @@ function openModal(html) {
 function closeModal() {
   document.getElementById('modal').hidden = true;
   document.getElementById('sheet').innerHTML = '';
+}
+function showToast(text, kind) {
+  const toast = document.getElementById('toast');
+  document.getElementById('toast-text').textContent = text;
+  toast.className = `toast ${kind || 'ok'}`;
+  toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, 7000);
+}
+function hideToast() {
+  document.getElementById('toast').hidden = true;
+  clearTimeout(toastTimer);
+}
+function errorText(error) {
+  if (!error || (!error.status && /fetch|network|failed/i.test(error.message || ''))) return 'Сеть не ответила';
+  return error.message || 'Сеть не ответила';
 }
 async function refresh() {
   state = await live.state();
@@ -157,11 +186,20 @@ function render() {
   const cycle = state.cycle || {};
   const lamp = document.getElementById('lamp');
   lamp.className = 'lamp ' + (cycle.running ? 'wait' : llm.configured ? 'on' : 'bad');
-  document.getElementById('status').textContent = cycle.running ? 'цикл идёт' : (llm.configured ? llm.model : 'внешний мозг');
+  let status = cycle.running ? 'цикл идёт' : (llm.configured ? llm.model : 'внешний мозг');
+  if (!llm.configured && cycle.requestedAt) status = `внешний мозг · заявка ждёт · ближайший ${cycle.nextRunLabel || ''}`;
+  document.getElementById('status').textContent = status;
   const banner = document.getElementById('banner');
   banner.hidden = Boolean(llm.configured);
   banner.textContent = llm.configured ? '' : 'нет ключа нейросети. Цикл делает внешний мозг.';
-  document.getElementById('run').disabled = cycle.running;
+  const run = document.getElementById('run');
+  if (launching) {
+    run.disabled = true;
+    run.innerHTML = '<span class="spin" aria-hidden="true"></span> Запускаю…';
+  } else {
+    run.disabled = Boolean(cycle.running);
+    run.textContent = 'Запустить цикл';
+  }
   document.getElementById('note').textContent = state.note || '';
   renderInputs();
   renderLadder();
@@ -267,10 +305,11 @@ function openIdea(id) {
 
 document.body.addEventListener('click', (event) => {
   const target = event.target;
+  if (target.closest && target.closest('#toast')) { hideToast(); return; }
   if (target.id === 'modal') closeModal();
   if (target.dataset.x !== undefined) closeModal();
   if (target.id === 'key') openKey();
-  if (target.id === 'run') guarded(async () => { await live.runCycle(); await refresh(); });
+  if (target.id === 'run') onRun();
   if (target.id === 'next') { queueIndex = (queueIndex + 1) % Math.max(state.queue.length, 1); renderQueue(); }
   if (target.dataset.toggle) {
     const id = target.dataset.toggle;
@@ -346,8 +385,28 @@ document.body.addEventListener('change', (event) => {
     }));
   }
 });
+async function onRun() {
+  if (launching) return;
+  launching = true;
+  if (state) render();
+  try {
+    const result = await live.runCycle();
+    if (result && result.missingKey) showToast(result.message, result.already ? 'warn' : 'ok');
+    else showToast('Цикл запущен', 'ok');
+    await refresh();
+  } catch (error) {
+    showToast(errorText(error), 'bad');
+  } finally {
+    launching = false;
+    if (state) render();
+  }
+}
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') { closeModal(); return; }
+  if (event.key === 'Escape') {
+    if (!document.getElementById('toast').hidden) { hideToast(); return; }
+    closeModal();
+    return;
+  }
   if (!document.getElementById('modal').hidden || typing(event.target) || !state || !state.queue.length) return;
   const index = '12345'.indexOf(event.key);
   if (index >= 0) {

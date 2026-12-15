@@ -11,6 +11,7 @@ const { presentState } = require('./lib/view');
 const { createLlm, llmStatus, maxCalls } = require('./lib/llm');
 const { runCycle } = require('./lib/pipeline');
 const { buildPackage, applyResult, DECISION_LABEL, HttpError } = require('./lib/brain');
+const { brainHours, nextRunAt, formatMskHour, acceptanceMessage, alreadyMessage } = require('./lib/schedule');
 
 const DEFAULT_PORT = 8787;
 const CYCLE_MS_DEFAULT = 45 * 60 * 1000;
@@ -67,15 +68,19 @@ function sameSecret(left, right) {
   return crypto.timingSafeEqual(a, b);
 }
 
-function presented(store, llm, everyMs) {
+function presented(store, llm, everyMs, hours) {
   const state = store.read();
   const last = state.meta.lastAt ? Date.parse(state.meta.lastAt) : Date.now();
+  const requestedAt = state.meta && state.meta.requestedAt;
+  const next = requestedAt ? nextRunAt(new Date(), hours) : null;
   return presentState(state, {
     storage: store.mode,
     note: store.note,
     llm,
     everyMs,
     nextAt: new Date(last + everyMs).toISOString(),
+    nextRunAt: next ? next.toISOString() : null,
+    nextRunLabel: next ? formatMskHour(next) : null,
   });
 }
 
@@ -92,6 +97,7 @@ async function createApp(options = {}) {
   const calls = options.maxCalls || maxCalls(env);
   const replayDelay = options.replayDelay !== undefined ? options.replayDelay : 180;
   const token = options.token !== undefined ? options.token : (env.GORNILO_TOKEN || '');
+  const hours = options.brainHours || brainHours(env);
   const root = path.join(__dirname, 'public');
   const indexHtml = options.indexHtml || fs.readFileSync(path.join(root, 'index.html'));
   const theoryHtml = fs.existsSync(path.join(root, 'theory.html'))
@@ -153,11 +159,36 @@ async function createApp(options = {}) {
     authFails = 0;
   }
 
-  async function runInternal() {
-    if (!llm.configured) {
-      await emit({ type: 'llm', message: 'Нет ключа нейросети. Цикл делает внешний мозг: GET /api/brain/next.' });
-      return { ok: true, missingKey: true, message: 'нет ключа нейросети' };
+  async function requestExternalCycle() {
+    const existing = store.read().meta.requestedAt;
+    const next = nextRunAt(new Date(), hours);
+    if (existing) {
+      return {
+        ok: true,
+        missingKey: true,
+        already: true,
+        requested: true,
+        requestedAt: existing,
+        nextRunAt: next.toISOString(),
+        message: alreadyMessage(existing),
+      };
     }
+    const requestedAt = new Date().toISOString();
+    await store.update((draft) => { draft.meta.requestedAt = requestedAt; });
+    await emit({ type: 'request', message: 'Хозяин запросил цикл' });
+    return {
+      ok: true,
+      missingKey: true,
+      already: false,
+      requested: true,
+      requestedAt,
+      nextRunAt: next.toISOString(),
+      message: acceptanceMessage(requestedAt, next),
+    };
+  }
+
+  async function runInternal() {
+    if (!llm.configured) return requestExternalCycle();
     return exclusive(() => runCycle({
       store,
       llm,
@@ -184,7 +215,7 @@ async function createApp(options = {}) {
         return;
       }
       if (req.method === 'GET' && pathname === '/health') {
-        const view = presented(store, llm, everyMs);
+        const view = presented(store, llm, everyMs, hours);
         sendJson(res, 200, {
           ok: true,
           uptime: Math.floor((Date.now() - startedMs) / 1000),
@@ -196,7 +227,7 @@ async function createApp(options = {}) {
         return;
       }
       if (req.method === 'GET' && pathname === '/api/state') {
-        sendJson(res, 200, presented(store, llm, everyMs));
+        sendJson(res, 200, presented(store, llm, everyMs, hours));
         return;
       }
       if (req.method === 'GET' && pathname === '/api/settings') {
