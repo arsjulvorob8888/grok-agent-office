@@ -20,6 +20,10 @@ function publicIdea(idea) {
     reason: idea.reason || '',
     comment: idea.comment || '',
     decision: idea.decision || '',
+    decidedBy: idea.decidedBy === 'brain' || idea.decidedBy === 'owner' ? idea.decidedBy : '',
+    missing: idea.missing || '',
+    improves: Array.isArray(idea.improves) ? idea.improves : [],
+    reworkNote: idea.reworkNote || '',
     ladderId: idea.ladderId || '',
     inputs: Array.isArray(idea.inputs) ? idea.inputs : [],
     createdAt: idea.createdAt || null,
@@ -56,7 +60,11 @@ function presentState(state, extra) {
       nextRunLabel: state.meta && state.meta.requestedAt ? (extra.nextRunLabel || null) : null,
       thinking: Boolean(state.meta && state.meta.thinking),
       brainRecent: Boolean(extra.brainRecent),
+      open: Boolean(state.meta && (state.meta.cycleOpen || state.meta.thinking || state.meta.running)),
+      today: state.meta && Number.isFinite(state.meta.cycleCount) ? state.meta.cycleCount : 0,
+      autoStop: state.meta && state.meta.autoStop ? state.meta.autoStop : '',
     },
+    nextCycleAt: state.settings && state.settings.enabled && state.meta ? (state.meta.nextCycleAt || null) : null,
     brainWebhook: Boolean(extra.brainWebhook),
     settings: state.settings,
     queue,
@@ -64,6 +72,7 @@ function presentState(state, extra) {
     progress: { decided, total: decided + queue.length },
     events: Array.isArray(state.events) ? state.events.slice(-80) : [],
     notes: Array.isArray(state.notes) ? state.notes : [],
+    corrections: Array.isArray(state.corrections) ? state.corrections.slice(-50) : [],
   };
 }
 

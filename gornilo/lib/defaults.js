@@ -77,6 +77,8 @@ function defaultSettings() {
     ladder: clone(LADDER),
     focus: { mode: 'all', ids: [] },
     diversity: 'mixed',
+    enabled: false,
+    pauseMinutes: 0,
   };
 }
 
@@ -87,6 +89,7 @@ function defaultState() {
     ideas: [],
     notes: [],
     events: [],
+    corrections: [],
     meta: {
       ticks: 0,
       lastAt: null,
@@ -97,6 +100,13 @@ function defaultState() {
       thinking: false,
       lastWebhookAt: null,
       lastBrainAt: null,
+      nextCycleAt: null,
+      cycleStartedAt: null,
+      cycleOpen: false,
+      cycleErrors: 0,
+      autoStop: null,
+      cycleDay: null,
+      cycleCount: 0,
     },
   };
 }
@@ -174,6 +184,15 @@ function sanitizeSettings(input, base) {
   settings.focus.ids = ids.filter((id) => knownIds.has(id)).slice(0, 20);
   if (settings.focus.mode === 'one') settings.focus.ids = settings.focus.ids.slice(0, 1);
   if (DIVERSITY.includes(incoming.diversity)) settings.diversity = incoming.diversity;
+  if (typeof incoming.enabled === 'boolean') settings.enabled = incoming.enabled;
+  else settings.enabled = settings.enabled === true;
+  if (incoming.pauseMinutes !== undefined && incoming.pauseMinutes !== null && incoming.pauseMinutes !== '') {
+    const minutes = Number(incoming.pauseMinutes);
+    settings.pauseMinutes = Number.isFinite(minutes) ? Math.max(0, Math.min(180, Math.round(minutes))) : 0;
+  } else {
+    const current = Number(settings.pauseMinutes);
+    settings.pauseMinutes = Number.isFinite(current) ? Math.max(0, Math.min(180, Math.round(current))) : 0;
+  }
   return settings;
 }
 
@@ -184,6 +203,21 @@ function normalizeState(input) {
   state.ideas = Array.isArray(input.ideas) ? input.ideas.slice(-500) : [];
   state.notes = Array.isArray(input.notes) ? input.notes.slice(-100) : [];
   state.events = Array.isArray(input.events) ? input.events.slice(-200) : [];
+  state.corrections = (Array.isArray(input.corrections) ? input.corrections : []).slice(-50).map((row) => {
+    if (!row || typeof row !== 'object') return null;
+    const pitchId = clipText(row.pitchId, 80);
+    const from = clipText(row.from, 40);
+    const to = clipText(row.to, 40);
+    if (!pitchId || !from || !to) return null;
+    return {
+      pitchId,
+      title: clipText(row.title, 140),
+      from,
+      to,
+      comment: clipText(row.comment, 200),
+      at: typeof row.at === 'string' ? row.at : '',
+    };
+  }).filter(Boolean);
   const meta = input.meta && typeof input.meta === 'object' ? input.meta : {};
   state.meta.ticks = Number.isFinite(meta.ticks) ? meta.ticks : 0;
   state.meta.lastAt = typeof meta.lastAt === 'string' ? meta.lastAt : null;
@@ -193,6 +227,13 @@ function normalizeState(input) {
   state.meta.thinking = meta.thinking === true;
   state.meta.lastWebhookAt = typeof meta.lastWebhookAt === 'string' ? meta.lastWebhookAt : null;
   state.meta.lastBrainAt = typeof meta.lastBrainAt === 'string' ? meta.lastBrainAt : null;
+  state.meta.nextCycleAt = typeof meta.nextCycleAt === 'string' ? meta.nextCycleAt : null;
+  state.meta.cycleStartedAt = typeof meta.cycleStartedAt === 'string' ? meta.cycleStartedAt : null;
+  state.meta.cycleOpen = meta.cycleOpen === true;
+  state.meta.cycleErrors = Number.isFinite(meta.cycleErrors) ? meta.cycleErrors : 0;
+  state.meta.autoStop = typeof meta.autoStop === 'string' ? meta.autoStop : null;
+  state.meta.cycleDay = typeof meta.cycleDay === 'string' ? meta.cycleDay : null;
+  state.meta.cycleCount = Number.isFinite(meta.cycleCount) ? meta.cycleCount : 0;
   state.meta.running = false;
   if (meta.brain && typeof meta.brain.cycleId === 'string' && Array.isArray(meta.brain.urls)) {
     state.meta.brain = {

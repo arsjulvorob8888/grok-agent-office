@@ -16,6 +16,12 @@ button.ghost{background:transparent;color:var(--tq);border:1px solid var(--line)
 button.warn{background:var(--amb)}
 button.bad{background:var(--red);color:#fff}
 button:disabled{opacity:.45;cursor:default}
+#g-power{font-size:18px;padding:12px 18px}
+#g-power.off{background:#3a2422;color:#ffb4ae;border:1px solid #ff6b5e}
+#g-power.on{background:#145c45;color:#d8ffe8;border:1px solid #4be39a}
+#g-help{width:44px;height:44px;font-size:22px;padding:0}
+#g-wait{font-weight:800;color:var(--amb)}
+#g-cycle{color:#ffd98a;font-weight:700}
 .spin{display:inline-block;width:12px;height:12px;margin-right:6px;border:2px solid rgba(7,16,20,.35);border-top-color:#071014;border-radius:50%;vertical-align:-2px;animation:spin .7s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 .toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:8;width:min(640px,calc(100% - 32px));border:1px solid var(--tq);background:#102226;padding:16px 44px 16px 16px;border-radius:4px;box-shadow:0 12px 40px rgba(0,0,0,.45);cursor:pointer}
@@ -72,6 +78,10 @@ a{color:var(--tq)}
       <p class="sub">Простой вид. <a href="/">HUD</a> · <a href="/theory">Теория</a>. Без ключа нейросети цикл считает внешний мозг.</p>
     </div>
     <div class="tools">
+      <button type="button" id="g-power" class="off" aria-pressed="false">Горнило выключено</button>
+      <button type="button" class="ghost" id="g-help" aria-label="Как работать">?</button>
+      <span class="mono" id="g-cycle"></span>
+      <a id="g-wait" href="#queue">ждут твоего решения: 0</a>
       <span class="lamp" id="lamp"></span>
       <span class="mono" id="status"></span>
       <button type="button" id="run">Запустить цикл</button>
@@ -95,7 +105,7 @@ a{color:var(--tq)}
       <div class="cols" id="folders"></div>
     </section>
     <section class="panel">
-      <h2>Шлак</h2>
+      <h2 title="Не подходит ни под один критерий, бесполезная.">Шлак</h2>
       <div class="slag" id="slag"></div>
     </section>
   </div>
@@ -113,15 +123,16 @@ const DECISIONS = [
   ['ready', 'Оставить', ''],
   ['puzzle', 'Пазл', 'ghost'],
   ['later', 'Отложить', 'ghost'],
-  ['rework', 'Переделать', 'warn'],
+  ['rework', 'На доработку', 'warn'],
   ['archive', 'Отказ', 'bad'],
 ];
 const FOLDERS = [
-  ['ready', 'Готовые'],
-  ['puzzle', 'Пазлы'],
-  ['later', 'Отложенные'],
-  ['rework', 'Переделать'],
+  ['ready', 'Готовые', 'Сильная законченная идея, самостоятельный проект.'],
+  ['puzzle', 'Пазлы', 'Сильная идея, которая реально улучшает готовые проекты/идеи (технология, функция), сама по себе не реализуется.'],
+  ['later', 'Отложено', 'Хорошие, но сейчас не до них, выбросить жалко.'],
+  ['rework', 'На доработку', 'Сильная, но требует улучшений/новых идей/корректировок.'],
 ];
+const SLAG_HINT = 'Не подходит ни под один критерий, бесполезная.';
 const FOCUS = [
   ['all', 'Все'],
   ['several', 'Несколько'],
@@ -152,7 +163,33 @@ function openModal(html) {
 }
 function closeModal() {
   document.getElementById('modal').hidden = true;
+  document.getElementById('modal').dataset.help = '';
   document.getElementById('sheet').innerHTML = '';
+}
+function closeHelpOrModal() {
+  if (document.getElementById('modal').dataset.help === '1') {
+    try { localStorage.setItem('gornilo-help-seen', '1'); } catch (e) { /* приватный режим */ }
+  }
+  closeModal();
+}
+function ideaPayload(root) {
+  const body = {};
+  root.querySelectorAll('[data-field]').forEach((node) => {
+    const key = node.getAttribute('data-field');
+    if (key === 'links') {
+      body.links = node.value.split('\n').map((line) => line.trim()).filter(Boolean).map((url) => ({ title: url, url }));
+    } else body[key] = node.value;
+  });
+  return body;
+}
+function saveOpenIdea(id) {
+  const sheet = document.getElementById('sheet');
+  guarded(async () => {
+    await live.patchPitch(id, ideaPayload(sheet));
+    closeModal();
+    await refresh();
+    showToast('Правка сохранена', 'ok');
+  });
 }
 function showToast(text, kind) {
   const toast = document.getElementById('toast');
@@ -208,6 +245,7 @@ function render() {
     run.textContent = 'Запустить цикл';
   }
   document.getElementById('note').textContent = state.note || '';
+  paintSwitch();
   renderInputs();
   renderLadder();
   renderFeed();
@@ -246,14 +284,17 @@ function renderQueue() {
   const progress = state.progress || { decided: 0, total: 0 };
   const idea = queue[queueIndex];
   const root = document.getElementById('queue');
+  const preview = queue.slice(0, 3).map((item, index) => `<button type="button" class="ghost" data-queue-index="${index}" style="display:block;width:100%;text-align:left;margin-top:4px">${esc(item.title)}</button>`).join('');
   if (!idea) {
-    root.innerHTML = `<h2>Очередь решений</h2><p class="mono">решено ${progress.decided} из ${progress.total}</p><p>Очередь пуста.</p>`;
+    root.innerHTML = `<h2 title="идеи, по которым мозгу нужен твой ответ">Ждут твоего решения <span class="mono">${queue.length}</span></h2><p class="mono">решено ${progress.decided} из ${progress.total}</p><p>Пока пусто.</p>`;
     return;
   }
-  root.innerHTML = `<h2>Очередь решений</h2>
+  root.innerHTML = `<h2 title="идеи, по которым мозгу нужен твой ответ">Ждут твоего решения <span class="mono">${queue.length}</span></h2>
+    ${preview}
     <p class="mono">решено ${progress.decided} из ${progress.total}</p>
     <div class="pitch">${pitchHtml(idea)}</div>
     <textarea id="comment" placeholder="Комментарий к решению"></textarea>
+    ${idea.decidedBy === 'brain' ? '<input id="why" data-why placeholder="почему? можно пропустить">' : ''}
     <div class="actions">${DECISIONS.map(([id, label, cls], index) => `<button type="button" class="${cls}" data-decide="${id}">${index + 1}. ${label}</button>`).join('')}</div>
     <p><button type="button" class="ghost" id="next">Следующая</button> <span class="muted">${queueIndex + 1} / ${queue.length}. Клавиши 1–5 и N.</span></p>`;
 }
@@ -270,12 +311,14 @@ function pitchHtml(idea) {
     ${links ? `<p><b>Источники.</b> ${links}</p>` : ''}`;
 }
 function renderFolders() {
-  document.getElementById('folders').innerHTML = FOLDERS.map(([id, label]) => {
+  document.getElementById('folders').innerHTML = FOLDERS.map(([id, label, hint]) => {
     const list = (state.folders && state.folders[id]) || [];
-    return `<div><h3 class="mono">${label}</h3>${list.map((idea) => `<button type="button" class="ghost" data-open="${esc(idea.id)}" style="display:block;width:100%;margin-top:6px;text-align:left">${esc(idea.title)}</button>`).join('') || '<p class="muted">пусто</p>'}</div>`;
+    return `<div><h3 class="mono" title="${esc(hint)}">${label} <span>${list.length}</span></h3>${list.map((idea) => `<button type="button" class="ghost" data-open="${esc(idea.id)}" style="display:block;width:100%;margin-top:6px;text-align:left">${esc(idea.title)}${idea.decidedBy === 'brain' ? ' · разложил мозг' : ''}</button>`).join('') || '<p class="muted">пусто</p>'}</div>`;
   }).join('');
   const slag = (state.folders && state.folders.slag) || [];
-  document.getElementById('slag').innerHTML = slag.map((idea) => `<article class="card"><b>${esc(idea.title)}</b><p>${esc(idea.reason)}</p></article>`).join('') || '<p class="muted">Шлака нет.</p>';
+  const slagHead = document.querySelector('#slag').closest('section').querySelector('h2');
+  if (slagHead) slagHead.textContent = `Шлак ${slag.length}`;
+  document.getElementById('slag').innerHTML = slag.map((idea) => `<article class="card"><button type="button" class="ghost" data-open="${esc(idea.id)}" style="display:block;width:100%;text-align:left"><b>${esc(idea.title)}</b>${idea.decidedBy === 'brain' ? ' · разложил мозг' : ''}</button><p>${esc(idea.reason)}</p></article>`).join('') || '<p class="muted">Шлака нет.</p>';
 }
 
 function openKey(message) {
@@ -302,19 +345,97 @@ function openLadder() {
   const rows = state.settings.ladder.map((item, index) => `<p><input data-lt="${index}" value="${esc(item.title)}"><select data-lk="${index}">${['topic', 'task', 'mini'].map((kind) => `<option ${item.kind === kind ? 'selected' : ''}>${kind}</option>`).join('')}</select></p>`).join('');
   openModal(`<h2>Лестница</h2><div id="ladder-rows">${rows}</div><p><button type="button" class="ghost" id="add-ladder">Добавить</button> <button type="button" id="save-ladder">Сохранить</button></p><p class="muted">topic — тема, task — задача, mini — мини-вопрос.</p>`);
 }
+const HELP_STEPS = [
+  'Включи Горнило переключателем в шапке. Пока он включён, идеи идут одна за другой.',
+  'Слева выбери входы и направление лестницы.',
+  'Сильные идеи мозг сам раскладывает по папкам и помечает «разложил мозг». В «Ждут твоего решения» лежат идеи, по которым мозгу нужен твой ответ.',
+  'Открой идею в любой папке. Правь текст, напиши комментарий, перенеси в другую папку или верни из Шлака. Сохраняется сразу.',
+  'Готовые — сильная законченная идея, самостоятельный проект.',
+  'Пазлы — сильная идея, которая реально улучшает готовые проекты/идеи (технология, функция), сама по себе не реализуется.',
+  'На доработку — сильная, но требует улучшений/новых идей/корректировок.',
+  'Отложено — хорошие, но сейчас не до них, выбросить жалко.',
+  'Шлак — не подходит ни под один критерий, бесполезная.',
+  'Выключи Горнило, когда хватит. Если три цикла подряд сломаются, оно выключится само и напишет почему.',
+];
+const MOVES = [
+  ['queue', 'Ждут решения', 'ghost'],
+  ['ready', 'Готовые', ''],
+  ['puzzle', 'Пазлы', 'ghost'],
+  ['later', 'Отложено', 'ghost'],
+  ['rework', 'На доработку', 'warn'],
+  ['slag', 'Шлак', 'bad'],
+];
+function paintSwitch() {
+  if (!state) return;
+  const on = state.settings && state.settings.enabled === true;
+  const power = document.getElementById('g-power');
+  power.textContent = on ? 'Горнило включено' : 'Горнило выключено';
+  power.className = on ? 'on' : 'off';
+  power.setAttribute('aria-pressed', on ? 'true' : 'false');
+  const cycle = state.cycle || {};
+  const line = document.getElementById('g-cycle');
+  if (cycle.autoStop && !on) line.textContent = cycle.autoStop;
+  else if (on && (cycle.open || cycle.thinking || cycle.running)) line.textContent = `идёт цикл ${Math.max(cycle.today || 0, 1)} за сегодня`;
+  else if (on && state.nextCycleAt) {
+    const left = Date.parse(state.nextCycleAt) - Date.now();
+    if (left > 1000) {
+      const seconds = Math.ceil(left / 1000);
+      line.textContent = `следующий цикл через ${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+    } else line.textContent = 'сейчас начнётся следующий цикл';
+  } else line.textContent = '';
+  const queue = state.queue || [];
+  const wait = document.getElementById('g-wait');
+  wait.textContent = `ждут твоего решения: ${queue.length}`;
+  wait.dataset.id = queue[0] ? queue[0].id : '';
+}
+function openHelp() {
+  openModal(`<h2>Как работать</h2><ol>${HELP_STEPS.map((step) => `<li>${esc(step)}</li>`).join('')}</ol>`);
+  document.getElementById('modal').dataset.help = '1';
+}
+function fieldBox(idea, key, label) {
+  return `<label>${label}<textarea data-field="${key}">${esc(idea[key] || '')}</textarea></label>`;
+}
 function openIdea(id) {
-  const lists = Object.values(state.folders || {}).concat(state.queue || []);
+  const lists = Object.values(state.folders || {}).concat([state.queue || []]);
   const idea = lists.flat().find((item) => item.id === id);
   if (!idea) return;
-  const buttons = idea.status === 'slag' ? '' : `<textarea id="comment">${esc(idea.comment || '')}</textarea><div class="actions">${DECISIONS.map(([key, label, cls]) => `<button type="button" class="${cls}" data-decide="${key}" data-id="${esc(idea.id)}">${label}</button>`).join('')}</div>`;
-  openModal(`<h2>${esc(idea.title)}</h2>${pitchHtml(idea)}${idea.reason ? `<p><b>Причина.</b> ${esc(idea.reason)}</p>` : ''}${buttons}`);
+  const mark = idea.decidedBy === 'brain' ? 'разложил мозг' : (idea.decidedBy === 'owner' ? 'решил хозяин' : '');
+  const links = (idea.links || []).map((link) => link.url).join('\n');
+  openModal(`<h2>${esc(idea.title)}</h2>
+    <p class="muted">${esc(idea.status)}${mark ? ` · ${mark}` : ''}${idea.missing ? ` · не хватает: ${esc(idea.missing)}` : ''}</p>
+    ${fieldBox(idea, 'title', 'Название')}
+    ${fieldBox(idea, 'essence', 'Суть')}
+    ${fieldBox(idea, 'task', 'Задача')}
+    ${fieldBox(idea, 'analysis', 'Анализ')}
+    ${fieldBox(idea, 'pros', 'Плюсы')}
+    ${fieldBox(idea, 'cons', 'Минусы')}
+    ${fieldBox(idea, 'projects', 'Проекты')}
+    ${fieldBox(idea, 'firstStep', 'Первый шаг')}
+    <label>Ссылки, по одной в строке<textarea data-field="links">${esc(links)}</textarea></label>
+    <label>Комментарий<textarea data-field="comment">${esc(idea.comment || '')}</textarea></label>
+    ${idea.reason ? `<p><b>Причина.</b> ${esc(idea.reason)}</p>` : ''}
+    ${idea.decidedBy === 'brain' ? '<label>почему?<input id="why" data-why placeholder="можно пропустить"></label>' : ''}
+    <p><button type="button" id="save-idea" data-id="${esc(idea.id)}">Сохранить</button></p>
+    <div class="actions">${MOVES.map(([key, label, cls]) => `<button type="button" class="${cls}" data-decide="${key}" data-id="${esc(idea.id)}">${label}</button>`).join('')}</div>`);
 }
 
 document.body.addEventListener('click', (event) => {
   const target = event.target;
   if (target.closest && target.closest('#toast')) { hideToast(); return; }
-  if (target.id === 'modal') closeModal();
-  if (target.dataset.x !== undefined) closeModal();
+  if (target.id === 'modal') closeHelpOrModal();
+  if (target.dataset.x !== undefined) closeHelpOrModal();
+  if (target.id === 'g-power') {
+    guarded(() => commit((settings) => { settings.enabled = !(state.settings && state.settings.enabled); }));
+  }
+  if (target.id === 'g-help') openHelp();
+  if (target.id === 'g-wait') {
+    event.preventDefault();
+    const id = target.dataset.id;
+    if (id) openIdea(id);
+    const queue = document.getElementById('queue');
+    if (queue) queue.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  if (target.id === 'save-idea') saveOpenIdea(target.dataset.id);
   if (target.id === 'key') openKey();
   if (target.id === 'run') onRun();
   if (target.id === 'next') { queueIndex = (queueIndex + 1) % Math.max(state.queue.length, 1); renderQueue(); }
@@ -329,13 +450,19 @@ document.body.addEventListener('click', (event) => {
   if (target.id === 'edit-ladder') openLadder();
   if (target.dataset.decide) {
     const id = target.dataset.id || (state.queue[queueIndex] && state.queue[queueIndex].id);
-    const comment = (document.getElementById('comment') || {}).value || '';
+    const commentNode = document.querySelector('[data-field="comment"]') || document.getElementById('comment');
+    const comment = (commentNode || {}).value || '';
+    const why = (document.querySelector('[data-why]') || {}).value || '';
     if (!id) return;
     guarded(async () => {
-      await live.decide(id, target.dataset.decide, comment);
+      await live.decide(id, target.dataset.decide, comment, why);
       closeModal();
       await refresh();
     });
+  }
+  if (target.dataset.queueIndex !== undefined) {
+    queueIndex = Number(target.dataset.queueIndex);
+    renderQueue();
   }
   if (target.dataset.open) openIdea(target.dataset.open);
   if (target.id === 'save-token') {
@@ -410,9 +537,9 @@ async function onRun() {
   }
 }
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') {
+    if (event.key === 'Escape') {
     if (!document.getElementById('toast').hidden) { hideToast(); return; }
-    closeModal();
+    closeHelpOrModal();
     return;
   }
   if (!document.getElementById('modal').hidden || typing(event.target) || !state || !state.queue.length) return;
@@ -420,7 +547,8 @@ document.addEventListener('keydown', (event) => {
   if (index >= 0) {
     const idea = state.queue[queueIndex];
     const comment = (document.getElementById('comment') || {}).value || '';
-    guarded(async () => { await live.decide(idea.id, DECISIONS[index][0], comment); await refresh(); });
+    const why = (document.querySelector('[data-why]') || {}).value || '';
+    guarded(async () => { await live.decide(idea.id, DECISIONS[index][0], comment, why); await refresh(); });
   }
   if (event.key === 'n' || event.key === 'N') {
     queueIndex = (queueIndex + 1) % state.queue.length;
@@ -474,8 +602,10 @@ refresh().then(() => {
     const row = document.createElement('div');
     row.textContent = event.message;
     feed.prepend(row);
-    if (event.type === 'done' || event.type === 'llm') refresh().catch(() => {});
+    if (event.type === 'done' || event.type === 'llm' || event.type === 'editor' || event.type === 'decision' || event.type === 'request') refresh().catch(() => {});
   });
+  setInterval(() => { if (state) paintSwitch(); }, 1000);
+  try { if (localStorage.getItem('gornilo-help-seen') !== '1') openHelp(); } catch (e) { /* память закрыта */ }
 }).catch((error) => {
   document.getElementById('banner').hidden = false;
   document.getElementById('banner').textContent = error.message;
