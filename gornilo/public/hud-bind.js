@@ -21,7 +21,15 @@
     market: 'Рынок',
     literature: 'Литература',
   };
-  const FOLD_NAME = ['АНКЕТА', 'ГОТОВЫЕ', 'ПАЗЛЫ', 'ОТЛОЖЕНО'];
+  const FOLD_NAME = ['ЖДУТ ТВОЕГО РЕШЕНИЯ', 'ГОТОВЫЕ', 'ПАЗЛЫ', 'ОТЛОЖЕНО'];
+  const FOLDER_HINT = {
+    queue: 'идеи, по которым мозгу нужен твой ответ',
+    ready: 'Сильная законченная идея, самостоятельный проект.',
+    puzzle: 'Сильная идея, которая реально улучшает готовые проекты/идеи (технология, функция), сама по себе не реализуется.',
+    later: 'Хорошие, но сейчас не до них, выбросить жалко.',
+    rework: 'Сильная, но требует улучшений/новых идей/корректировок.',
+    slag: 'Не подходит ни под один критерий, бесполезная.',
+  };
   let state = null;
   let launching = false;
   let toastTimer = null;
@@ -135,10 +143,11 @@
     }
   }
 
-  function foldHtml(name, ideas) {
-    const stars = ideas.length ? '★'.repeat(Math.min(ideas.length, 8)) : '';
-    const last = ideas.length ? ideas[ideas.length - 1].title : '';
-    return `<div class="fh"><span class="fn">${name} ›</span><span class="fk">${ideas.length}</span></div><div class="fs">${stars}</div><div class="fl">${esc(last)}</div>`;
+  function foldHtml(name, ideas, hint, withTitles) {
+    const titles = withTitles
+      ? ideas.slice(0, 3).map((idea) => `<button type="button" class="ft" data-live-id="${esc(idea.id)}">${esc(idea.title)}</button>`).join('')
+      : '';
+    return `<div class="fh"><span class="fn" title="${esc(hint)}">${name} ›</span><span class="fk">${ideas.length}</span></div>${titles ? `<div class="ftitles">${titles}</div>` : ''}`;
   }
 
   function paintFolds() {
@@ -152,7 +161,9 @@
     nodes.forEach((node, index) => {
       if (!FOLD_NAME[index]) return;
       const ideas = groups[index] || [];
-      node.innerHTML = foldHtml(FOLD_NAME[index], ideas);
+      const key = ['queue', 'ready', 'puzzle', 'later'][index];
+      node.innerHTML = foldHtml(FOLD_NAME[index], ideas, FOLDER_HINT[key], key === 'queue');
+      node.removeAttribute('title');
       node.dataset.count = String(ideas.length);
       node.dataset.liveFolder = ['queue', 'ready', 'puzzle', 'later'][index];
     });
@@ -161,10 +172,12 @@
     const slagNode = document.querySelector('#gx-ov .gx-bin.slag');
     const storeNode = document.querySelector('#gx-ov .gx-bin:not(.slag)');
     if (slagNode) {
-      slagNode.innerHTML = `<div class="bh">ШЛАК<b>${slag.length}</b></div><ul>${slag.slice(-3).map((idea) => `<li data-live-id="${esc(idea.id)}"><span class="n">${esc(idea.title)}</span><i>${esc(idea.reason || '')}</i></li>`).join('')}</ul>`;
+      slagNode.title = FOLDER_HINT.slag;
+      slagNode.innerHTML = `<div class="bh" title="${esc(FOLDER_HINT.slag)}">ШЛАК<b>${slag.length}</b></div><ul>${slag.slice(-3).map((idea) => `<li data-live-id="${esc(idea.id)}"><span class="n">${esc(idea.title)}</span><i>${esc(idea.reason || '')}</i></li>`).join('')}</ul>`;
     }
     if (storeNode) {
-      storeNode.innerHTML = `<div class="bh">СКЛАД<b>${rework.length}</b></div><ul>${rework.slice(-3).map((idea) => `<li data-live-id="${esc(idea.id)}">${esc(idea.title)}</li>`).join('')}</ul>`;
+      storeNode.title = FOLDER_HINT.rework;
+      storeNode.innerHTML = `<div class="bh" title="${esc(FOLDER_HINT.rework)}">НА ДОРАБОТКУ<b>${rework.length}</b></div><ul>${rework.slice(-3).map((idea) => `<li data-live-id="${esc(idea.id)}">${esc(idea.title)}</li>`).join('')}</ul>`;
     }
   }
 
@@ -214,6 +227,10 @@
     return `<details class="pz-s pz-d" open><summary>${title}</summary>${body}</details>`;
   }
 
+  function improvesLine(idea) {
+    return list(idea && idea.improves).map((item) => (item && (item.text || item.id)) || '').filter(Boolean).join('; ');
+  }
+
   function renderPitch(idea) {
     const links = linkItems(idea && idea.links);
     const linkHtml = links.length
@@ -230,6 +247,8 @@
       pitchSection('МИНУСЫ', idea && idea.cons),
       pitchSection('КАК ПРИМЕНИТЬ В ВАШИХ ПРОЕКТАХ', idea && idea.projects, 'проект не указан'),
       pitchSection('ПЕРВЫЕ ШАГИ', idea && idea.firstStep),
+      pitchSection('УЛУЧШАЕТ', improvesLine(idea), ''),
+      pitchSection('НЕ ХВАТАЕТ', idea && idea.missing, ''),
       `<details class="pz-s pz-d" open><summary>ИСТОЧНИКИ, ПРОГРАММЫ, СТАТЬИ</summary>${linkHtml}</details>`,
     ].join('');
   }
@@ -255,7 +274,7 @@
     ready: 'готовые',
     puzzle: 'пазлы',
     later: 'отложено',
-    rework: 'переделка',
+    rework: 'на доработку',
     slag: 'шлак',
   };
   const SCORE_AXIS = [
@@ -357,8 +376,9 @@
     const inputs = list(idea.inputs);
     const parents = parentsOf(idea);
     const nearest = nearestInFolders(idea);
+    const improves = improvesLine(idea);
     const status = idea.decidedBy === 'brain'
-      ? `разложил мозг${idea.missing ? ` · не хватает: ${idea.missing}` : ''}`
+      ? `разложил мозг${improves ? ` · улучшает: ${improves}` : ''}${idea.missing ? ` · не хватает: ${idea.missing}` : ''}`
       : (idea.decision || STATUS_LABEL[idea.status] || 'нет данных');
     if (titleNode) titleNode.textContent = `${idea.title}${versionSuffix(idea)}`;
     write('c-auto', '· живая идея');
@@ -446,10 +466,11 @@
       ['ready', 'Готовые'],
       ['puzzle', 'Пазлы'],
       ['later', 'Отложено'],
-      ['rework', 'Переделать'],
+      ['rework', 'На доработку'],
       ['slag', 'Шлак'],
     ].map(([id, label]) => `<button type="button" data-move="${id}">${label}</button>`).join('');
-    return `<p>${esc(STATUS_LABEL[idea.status] || idea.status)}${mark ? ` · ${mark}` : ''}${idea.missing ? ` · не хватает: ${esc(idea.missing)}` : ''}</p>
+    const improves = improvesLine(idea);
+    return `<p>${esc(STATUS_LABEL[idea.status] || idea.status)}${mark ? ` · ${mark}` : ''}${improves ? ` · улучшает: ${esc(improves)}` : ''}${idea.missing ? ` · не хватает: ${esc(idea.missing)}` : ''}</p>
       ${fields}
       <label style="display:block;margin-top:8px">Ссылки, по одной в строке<textarea data-field="links" style="width:100%;min-height:52px;background:#0d1a1e;color:#eaf7f8;border:1px solid rgba(62,230,216,.35);padding:8px">${esc(links)}</textarea></label>
       <label style="display:block;margin-top:8px">Комментарий<textarea data-field="comment" style="width:100%;min-height:52px;background:#0d1a1e;color:#eaf7f8;border:1px solid rgba(62,230,216,.35);padding:8px">${esc(idea.comment || '')}</textarea></label>
@@ -522,9 +543,13 @@
   const HELP_STEPS = [
     'Включи Горнило переключателем в шапке. Пока он включён, идеи идут одна за другой.',
     'Слева выбери входы и направление лестницы.',
-    'Сильные идеи мозг сам кладёт в Готовые и Пазлы — на них написано «разложил мозг». В Анкете лежат те, где нужен твой ответ.',
+    'Сильные идеи мозг сам раскладывает по папкам и помечает «разложил мозг». В «Ждут твоего решения» лежат идеи, по которым мозгу нужен твой ответ.',
     'Открой идею в любой папке. Правь текст, напиши комментарий, перенеси в другую папку или верни из Шлака. Сохраняется сразу.',
-    'Готовые — можно делать. Пазлы — не хватает куска. Отложено — не сейчас. Переделать — мозг поправит по твоей заметке. Шлак — отказ. Склад — ждут пару для переделки.',
+    'Готовые — сильная законченная идея, самостоятельный проект.',
+    'Пазлы — сильная идея, которая реально улучшает готовые проекты/идеи (технология, функция), сама по себе не реализуется.',
+    'На доработку — сильная, но требует улучшений/новых идей/корректировок.',
+    'Отложено — хорошие, но сейчас не до них, выбросить жалко.',
+    'Шлак — не подходит ни под один критерий, бесполезная.',
     'Выключи Горнило, когда хватит. Если три цикла подряд сломаются, оно выключится само и напишет почему.',
   ];
 
@@ -791,6 +816,12 @@
   }
 
   function mount() {
+    if (!$('g-fold-style')) {
+      const style = document.createElement('style');
+      style.id = 'g-fold-style';
+      style.textContent = 'body.gornilo-live .gx-fold .fn{letter-spacing:.02em;white-space:normal;line-height:1.2}body.gornilo-live .gx-fold .fs,body.gornilo-live .gx-fold .fl{display:none}body.gornilo-live .gx-fold .ft{display:block;width:100%;margin-top:3px;padding:0;background:transparent;border:0;color:#d5e6ea;font:12px/1.3 "Segoe UI",sans-serif;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}';
+      document.head.appendChild(style);
+    }
     const header = document.querySelector('header.hud');
     if (header && !$('live-run')) {
       const bar = document.createElement('div');
@@ -878,7 +909,11 @@
         if (idea) window.GorniloLiveIdea = idea;
         paintCard();
         paintQueue();
-        if (idea && event.target.closest('#dlg, .gx-bin')) openLivePitch();
+        if (idea && event.target.closest('#dlg, .gx-bin, .gx-fold .ft')) {
+          event.preventDefault();
+          event.stopPropagation();
+          openLivePitch();
+        }
       }
       if (event.target.closest && event.target.closest('#q-nx')) {
         const queue = list(state && state.queue);

@@ -105,7 +105,7 @@ a{color:var(--tq)}
       <div class="cols" id="folders"></div>
     </section>
     <section class="panel">
-      <h2>Шлак</h2>
+      <h2 title="Не подходит ни под один критерий, бесполезная.">Шлак</h2>
       <div class="slag" id="slag"></div>
     </section>
   </div>
@@ -123,15 +123,16 @@ const DECISIONS = [
   ['ready', 'Оставить', ''],
   ['puzzle', 'Пазл', 'ghost'],
   ['later', 'Отложить', 'ghost'],
-  ['rework', 'Переделать', 'warn'],
+  ['rework', 'На доработку', 'warn'],
   ['archive', 'Отказ', 'bad'],
 ];
 const FOLDERS = [
-  ['ready', 'Готовые'],
-  ['puzzle', 'Пазлы'],
-  ['later', 'Отложенные'],
-  ['rework', 'Переделать'],
+  ['ready', 'Готовые', 'Сильная законченная идея, самостоятельный проект.'],
+  ['puzzle', 'Пазлы', 'Сильная идея, которая реально улучшает готовые проекты/идеи (технология, функция), сама по себе не реализуется.'],
+  ['later', 'Отложено', 'Хорошие, но сейчас не до них, выбросить жалко.'],
+  ['rework', 'На доработку', 'Сильная, но требует улучшений/новых идей/корректировок.'],
 ];
+const SLAG_HINT = 'Не подходит ни под один критерий, бесполезная.';
 const FOCUS = [
   ['all', 'Все'],
   ['several', 'Несколько'],
@@ -283,11 +284,13 @@ function renderQueue() {
   const progress = state.progress || { decided: 0, total: 0 };
   const idea = queue[queueIndex];
   const root = document.getElementById('queue');
+  const preview = queue.slice(0, 3).map((item, index) => `<button type="button" class="ghost" data-queue-index="${index}" style="display:block;width:100%;text-align:left;margin-top:4px">${esc(item.title)}</button>`).join('');
   if (!idea) {
-    root.innerHTML = `<h2>Очередь решений</h2><p class="mono">решено ${progress.decided} из ${progress.total}</p><p>Очередь пуста.</p>`;
+    root.innerHTML = `<h2 title="идеи, по которым мозгу нужен твой ответ">Ждут твоего решения <span class="mono">${queue.length}</span></h2><p class="mono">решено ${progress.decided} из ${progress.total}</p><p>Пока пусто.</p>`;
     return;
   }
-  root.innerHTML = `<h2>Очередь решений</h2>
+  root.innerHTML = `<h2 title="идеи, по которым мозгу нужен твой ответ">Ждут твоего решения <span class="mono">${queue.length}</span></h2>
+    ${preview}
     <p class="mono">решено ${progress.decided} из ${progress.total}</p>
     <div class="pitch">${pitchHtml(idea)}</div>
     <textarea id="comment" placeholder="Комментарий к решению"></textarea>
@@ -307,11 +310,13 @@ function pitchHtml(idea) {
     ${links ? `<p><b>Источники.</b> ${links}</p>` : ''}`;
 }
 function renderFolders() {
-  document.getElementById('folders').innerHTML = FOLDERS.map(([id, label]) => {
+  document.getElementById('folders').innerHTML = FOLDERS.map(([id, label, hint]) => {
     const list = (state.folders && state.folders[id]) || [];
-    return `<div><h3 class="mono">${label}</h3>${list.map((idea) => `<button type="button" class="ghost" data-open="${esc(idea.id)}" style="display:block;width:100%;margin-top:6px;text-align:left">${esc(idea.title)}${idea.decidedBy === 'brain' ? ' · разложил мозг' : ''}</button>`).join('') || '<p class="muted">пусто</p>'}</div>`;
+    return `<div><h3 class="mono" title="${esc(hint)}">${label} <span>${list.length}</span></h3>${list.map((idea) => `<button type="button" class="ghost" data-open="${esc(idea.id)}" style="display:block;width:100%;margin-top:6px;text-align:left">${esc(idea.title)}${idea.decidedBy === 'brain' ? ' · разложил мозг' : ''}</button>`).join('') || '<p class="muted">пусто</p>'}</div>`;
   }).join('');
   const slag = (state.folders && state.folders.slag) || [];
+  const slagHead = document.querySelector('#slag').closest('section').querySelector('h2');
+  if (slagHead) slagHead.textContent = `Шлак ${slag.length}`;
   document.getElementById('slag').innerHTML = slag.map((idea) => `<article class="card"><button type="button" class="ghost" data-open="${esc(idea.id)}" style="display:block;width:100%;text-align:left"><b>${esc(idea.title)}</b>${idea.decidedBy === 'brain' ? ' · разложил мозг' : ''}</button><p>${esc(idea.reason)}</p></article>`).join('') || '<p class="muted">Шлака нет.</p>';
 }
 
@@ -342,17 +347,21 @@ function openLadder() {
 const HELP_STEPS = [
   'Включи Горнило переключателем в шапке. Пока он включён, идеи идут одна за другой.',
   'Слева выбери входы и направление лестницы.',
-  'Сильные идеи мозг сам кладёт в Готовые и Пазлы — на них написано «разложил мозг». В Анкете лежат те, где нужен твой ответ.',
+  'Сильные идеи мозг сам раскладывает по папкам и помечает «разложил мозг». В «Ждут твоего решения» лежат идеи, по которым мозгу нужен твой ответ.',
   'Открой идею в любой папке. Правь текст, напиши комментарий, перенеси в другую папку или верни из Шлака. Сохраняется сразу.',
-  'Готовые — можно делать. Пазлы — не хватает куска. Отложено — не сейчас. Переделать — мозг поправит по твоей заметке. Шлак — отказ. Склад — ждут пару для переделки.',
+  'Готовые — сильная законченная идея, самостоятельный проект.',
+  'Пазлы — сильная идея, которая реально улучшает готовые проекты/идеи (технология, функция), сама по себе не реализуется.',
+  'На доработку — сильная, но требует улучшений/новых идей/корректировок.',
+  'Отложено — хорошие, но сейчас не до них, выбросить жалко.',
+  'Шлак — не подходит ни под один критерий, бесполезная.',
   'Выключи Горнило, когда хватит. Если три цикла подряд сломаются, оно выключится само и напишет почему.',
 ];
 const MOVES = [
-  ['queue', 'Анкета', 'ghost'],
+  ['queue', 'Ждут решения', 'ghost'],
   ['ready', 'Готовые', ''],
   ['puzzle', 'Пазлы', 'ghost'],
   ['later', 'Отложено', 'ghost'],
-  ['rework', 'Переделать', 'warn'],
+  ['rework', 'На доработку', 'warn'],
   ['slag', 'Шлак', 'bad'],
 ];
 function paintSwitch() {
@@ -447,6 +456,10 @@ document.body.addEventListener('click', (event) => {
       closeModal();
       await refresh();
     });
+  }
+  if (target.dataset.queueIndex !== undefined) {
+    queueIndex = Number(target.dataset.queueIndex);
+    renderQueue();
   }
   if (target.dataset.open) openIdea(target.dataset.open);
   if (target.id === 'save-token') {

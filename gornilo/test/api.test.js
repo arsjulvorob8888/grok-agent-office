@@ -531,23 +531,50 @@ test('мозг сам раскладывает папки и не перебив
       inputs: ['science'],
     });
     body.verdicts.push({
-      title: 'Пазл без чертежа',
+      title: 'Пазл к готовому прибору',
       verdict: 'puzzle',
-      missing: 'нет чертежа крепления',
-      reason: 'Сильная мысль, но без чертежа её не собрать.',
+      improves: [{ text: 'Готовый прибор для смены' }],
+      reason: 'Сильная функция: усиливает готовый прибор и сама не запускается.',
+    });
+    body.verdicts.push({
+      title: 'Пазл без цели',
+      verdict: 'puzzle',
+      reason: 'Нет указания, какой готовый проект эта мысль улучшает.',
+    });
+    body.verdicts.push({
+      title: 'Смена без чертежа',
+      verdict: 'rework',
+      missing: 'нужен чертёж крепления',
+      reason: 'Сильная мысль, но ей нужна корректировка перед делом.',
+    });
+    body.verdicts.push({
+      title: 'Доработка без пояснения',
+      verdict: 'rework',
+      reason: 'Сильная, но поле missing пустое, поэтому сервер её не кладёт.',
+    });
+    body.verdicts.push({
+      title: 'Хорошая мысль не на сейчас',
+      verdict: 'later',
+      reason: 'Полезная идея, но сейчас не до неё, выбросить жалко.',
     });
     const posted = await request(port, 'POST', '/api/brain/result', body, 'test-token');
     assert.equal(posted.status, 200);
     assert.equal(posted.json.ready, 1);
     assert.equal(posted.json.puzzle, 1);
+    assert.equal(posted.json.later, 1);
+    assert.ok(posted.json.warnings.some((line) => line.includes('Пазл без цели') && line.includes('улучшает')));
+    assert.ok(posted.json.warnings.some((line) => line.includes('Доработка без пояснения') && line.includes('не хватает')));
     const state = await request(port, 'GET', '/api/state');
     const ready = state.json.folders.ready.find((idea) => idea.title === 'Готовый прибор для смены');
     assert.equal(ready.decidedBy, 'brain');
     assert.equal(ready.decision, 'разложил мозг');
     assert.match(ready.essence, /прибор/);
-    const puzzle = state.json.folders.puzzle.find((idea) => idea.title === 'Пазл без чертежа');
-    assert.equal(puzzle.missing, 'нет чертежа крепления');
+    const puzzle = state.json.folders.puzzle.find((idea) => idea.title === 'Пазл к готовому прибору');
+    assert.equal(puzzle.improves[0].text, 'Готовый прибор для смены');
     assert.equal(puzzle.decidedBy, 'brain');
+    assert.equal(state.json.folders.puzzle.some((idea) => idea.title === 'Пазл без цели'), false);
+    assert.equal(state.json.folders.rework.find((idea) => idea.title === 'Смена без чертежа').missing, 'нужен чертёж крепления');
+    assert.equal(state.json.folders.later.some((idea) => idea.title === 'Хорошая мысль не на сейчас'), true);
     const owned = state.json.queue[0];
     const locked = await request(port, 'POST', '/api/decisions', {
       id: owned.id,

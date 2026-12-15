@@ -305,6 +305,13 @@ test('HUD: правка, перезагрузка, перенос и откат'
     await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('#g-power');
     assert.match(await page.locator('#g-power').innerText(), /выключено/);
+    const fold = page.locator('#gx-ov .gx-fold').first();
+    assert.match(await fold.innerText(), /ЖДУТ ТВОЕГО РЕШЕНИЯ/);
+    assert.equal(await fold.locator('.fn').getAttribute('title'), 'идеи, по которым мозгу нужен твой ответ');
+    assert.equal(await page.locator('#gx-ov .gx-fold .fs').count(), 0);
+    await page.click('#gx-ov .gx-fold .ft');
+    await page.waitForSelector('#gx-pg [data-field="title"]');
+    await page.click('#gx-pg .pg-x');
     await page.click('#g-wait');
     await page.waitForSelector('#gx-pg [data-field="title"]');
     await page.fill('#gx-pg [data-field="title"]', 'Питч после правки на экране');

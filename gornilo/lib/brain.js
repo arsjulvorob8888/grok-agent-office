@@ -10,16 +10,16 @@ const DECISION_LABEL = {
   ready: 'Оставить',
   puzzle: 'Пазл',
   later: 'Отложить',
-  rework: 'Переделать',
+  rework: 'На доработку',
   archive: 'Отказ',
 };
 
 const MOVE_LABEL = {
-  queue: 'Анкета',
+  queue: 'Ждут решения',
   ready: 'Оставить',
   puzzle: 'Пазл',
   later: 'Отложить',
-  rework: 'Переделать',
+  rework: 'На доработку',
   slag: 'Шлак',
   archive: 'Отказ',
 };
@@ -27,7 +27,7 @@ const MOVE_LABEL = {
 const FOLDER_LABEL = {
   puzzle: 'Пазлы',
   later: 'Отложенные',
-  rework: 'Переделать',
+  rework: 'На доработку',
 };
 
 const SCORE_KEYS = ['novelty', 'usefulness', 'feasibility', 'fit', 'firstStep'];
@@ -74,9 +74,31 @@ function verdictOf(value) {
   if (text === 'queue') return 'queue';
   if (text === 'ready') return 'ready';
   if (text === 'puzzle') return 'puzzle';
+  if (text === 'later') return 'later';
   if (text === 'rework') return 'rework';
   if (text === 'slag' || text === 'reject') return 'slag';
   return '';
+}
+
+function improvesOf(raw) {
+  const rows = Array.isArray(raw) ? raw : (raw ? [raw] : []);
+  const out = [];
+  for (const row of rows) {
+    if (typeof row === 'string') {
+      const text = clipText(row, 200);
+      if (text) out.push({ id: '', text });
+    } else if (row && typeof row === 'object') {
+      const id = clipText(row.id || '', 80);
+      const text = clipText(row.text || row.title || '', 200);
+      if (id || text) out.push({ id, text });
+    }
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+function improvesText(idea) {
+  return (idea && idea.improves || []).map((item) => item.text || item.id).filter(Boolean).join(', ');
 }
 
 function ownerLocked(idea) {
@@ -148,6 +170,8 @@ async function buildPackage({ store, fetchImpl }) {
       title: idea.title,
       essence: idea.essence || '',
       comment: idea.comment || '',
+      missing: idea.missing || '',
+      improves: Array.isArray(idea.improves) ? idea.improves : [],
       links,
     };
   });
@@ -257,13 +281,18 @@ async function applyResult({ store, body, emit, delayMs = 0 }) {
     if (verdict === 'pass' || verdict === 'queue') continue;
     const title = clipText(row.title, 140);
     const reason = clipText(row.reason, 2000);
-    if ((verdict === 'slag' || verdict === 'rework') && reason.length < 20) {
-      warnings.push(`«${title}» не записан: у отказа и переделки нужна полная причина.`);
+    const missing = clipText(row.missing, 400);
+    const improves = improvesOf(row.improves);
+    if (verdict === 'slag' && reason.length < 20) {
+      warnings.push(`«${title}» не в шлак: нужна полная причина.`);
       continue;
     }
-    const missing = clipText(row.missing, 400);
-    if (verdict === 'puzzle' && missing.length < 3) {
-      warnings.push(`«${title}» не в пазлы: не сказано, чего не хватает.`);
+    if (verdict === 'puzzle' && !improves.length) {
+      warnings.push(`«${title}» не в пазлы: не сказано, что идея улучшает.`);
+      continue;
+    }
+    if (verdict === 'rework' && missing.length < 3) {
+      warnings.push(`«${title}» не на доработку: не сказано, чего не хватает.`);
       continue;
     }
     const existing = findExisting(state.ideas, row);
@@ -280,7 +309,8 @@ async function applyResult({ store, body, emit, delayMs = 0 }) {
         patch: {
           status: verdict,
           reason,
-          missing: verdict === 'puzzle' ? missing : (existing.missing || ''),
+          missing: verdict === 'rework' ? missing : (existing.missing || ''),
+          improves: verdict === 'puzzle' ? improves : (existing.improves || []),
           scores: row.scores ? scores : (existing.scores || scores),
           decidedBy: 'brain',
           decision: 'разложил мозг',
@@ -291,7 +321,8 @@ async function applyResult({ store, body, emit, delayMs = 0 }) {
         title,
         essence: clipText(row.spark || row.essence || '', 800),
         reason,
-        missing: verdict === 'puzzle' ? missing : '',
+        missing: verdict === 'rework' ? missing : '',
+        improves: verdict === 'puzzle' ? improves : [],
         scores,
         status: verdict,
         decidedBy: 'brain',
@@ -333,6 +364,11 @@ async function applyResult({ store, body, emit, delayMs = 0 }) {
         const links = cleanLinks(row.links, allowed, warnings, title);
         if (links.length) target.links = links;
         if (row.scores) target.scores = scoresOf(row.scores);
+        if (row.improves) {
+          const extra = improvesOf(row.improves);
+          if (extra.length) target.improves = extra;
+        }
+        if (row.missing) target.missing = clipText(row.missing, 400);
         if (Array.isArray(row.inputs)) {
           target.inputs = row.inputs.filter((id) => inputIds.has(id)).slice(0, 5);
         }
@@ -407,6 +443,7 @@ async function applyResult({ store, body, emit, delayMs = 0 }) {
     queued,
     ready: shown.filter((idea) => idea.status === 'ready').length,
     puzzle: shown.filter((idea) => idea.status === 'puzzle').length,
+    later: shown.filter((idea) => idea.status === 'later').length,
     slag: shown.filter((idea) => idea.status === 'slag').length,
     rework: shown.filter((idea) => idea.status === 'rework').length,
     dropped: warnings.filter((line) => line.startsWith('Повтор')).length,
@@ -440,6 +477,7 @@ function blankIdea(fields) {
     scores: fields.scores || null,
     reason: fields.reason || '',
     missing: fields.missing || '',
+    improves: fields.improves || [],
     comment: '',
     decision: fields.decision || '',
     decidedBy: fields.decidedBy || '',
@@ -476,11 +514,13 @@ function replayEvents({ grains, crossings, editor, created, warnings }) {
     if (idea.status === 'slag') {
       events.push({ type: 'judge', message: `Шлак: «${idea.title}». ${idea.reason}` });
     } else if (idea.status === 'rework') {
-      events.push({ type: 'judge', message: `Переделать: «${idea.title}». ${idea.reason}` });
+      events.push({ type: 'judge', message: `На доработку: «${idea.title}». не хватает: ${idea.missing}` });
     } else if (idea.status === 'ready') {
       events.push({ type: 'judge', message: `Готовые: «${idea.title}». разложил мозг.` });
     } else if (idea.status === 'puzzle') {
-      events.push({ type: 'judge', message: `Пазлы: «${idea.title}». не хватает: ${idea.missing}` });
+      events.push({ type: 'judge', message: `Пазлы: «${idea.title}». улучшает: ${improvesText(idea)}` });
+    } else if (idea.status === 'later') {
+      events.push({ type: 'judge', message: `Отложено: «${idea.title}». разложил мозг.` });
     }
   }
   for (const row of editor) {

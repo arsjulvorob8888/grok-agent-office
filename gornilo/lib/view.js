@@ -22,6 +22,7 @@ function publicIdea(idea) {
     decision: idea.decision || '',
     decidedBy: idea.decidedBy === 'brain' || idea.decidedBy === 'owner' ? idea.decidedBy : '',
     missing: idea.missing || '',
+    improves: Array.isArray(idea.improves) ? idea.improves : [],
     reworkNote: idea.reworkNote || '',
     ladderId: idea.ladderId || '',
     inputs: Array.isArray(idea.inputs) ? idea.inputs : [],
