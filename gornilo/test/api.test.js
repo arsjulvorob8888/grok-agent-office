@@ -106,9 +106,13 @@ test('страница, пульс и состояние без ключа', asy
   try {
     const page = await request(port, 'GET', '/');
     assert.equal(page.status, 200);
-    assert.match(page.raw, /Запустить цикл/);
-    assert.match(page.raw, /live\.js/);
+    assert.match(page.raw, /Плавильня/);
+    assert.match(page.raw, /hud-bind\.js/);
     assert.match(page.raw, /✕/);
+    const simple = await request(port, 'GET', '/simple');
+    assert.equal(simple.status, 200);
+    assert.match(simple.raw, /Запустить цикл/);
+    assert.match(simple.raw, /HUD/);
     const theory = await request(port, 'GET', '/theory');
     assert.equal(theory.status, 200);
     assert.match(theory.raw, /Горнило/);
