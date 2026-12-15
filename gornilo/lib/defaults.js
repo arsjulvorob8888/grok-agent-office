@@ -90,6 +90,7 @@ function defaultState() {
     notes: [],
     events: [],
     corrections: [],
+    ownerSeeds: [],
     meta: {
       ticks: 0,
       lastAt: null,
@@ -216,6 +217,16 @@ function normalizeState(input) {
       to,
       comment: clipText(row.comment, 200),
       at: typeof row.at === 'string' ? row.at : '',
+    };
+  }).filter(Boolean);
+  state.ownerSeeds = (Array.isArray(input.ownerSeeds) ? input.ownerSeeds : []).slice(-50).map((row) => {
+    if (!row || typeof row !== 'object' || !row.id) return null;
+    return {
+      id: clipText(row.id, 80),
+      text: clipText(row.text, 4000),
+      at: typeof row.at === 'string' ? row.at : '',
+      from: 'owner',
+      consumedAt: typeof row.consumedAt === 'string' ? row.consumedAt : null,
     };
   }).filter(Boolean);
   const meta = input.meta && typeof input.meta === 'object' ? input.meta : {};

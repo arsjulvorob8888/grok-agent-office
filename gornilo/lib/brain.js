@@ -10,7 +10,7 @@ const DECISION_LABEL = {
   ready: 'Оставить',
   puzzle: 'Пазл',
   later: 'Отложить',
-  rework: 'На доработку',
+  rework: 'НА ДОРАБОТКУ',
   archive: 'Отказ',
 };
 
@@ -19,15 +19,15 @@ const MOVE_LABEL = {
   ready: 'Оставить',
   puzzle: 'Пазл',
   later: 'Отложить',
-  rework: 'На доработку',
-  slag: 'Шлак',
+  rework: 'НА ДОРАБОТКУ',
+  slag: 'ШЛАК',
   archive: 'Отказ',
 };
 
 const FOLDER_LABEL = {
   puzzle: 'Пазлы',
   later: 'Отложенные',
-  rework: 'На доработку',
+  rework: 'НА ДОРАБОТКУ',
 };
 
 const SCORE_KEYS = ['novelty', 'usefulness', 'feasibility', 'fit', 'firstStep'];
@@ -99,6 +99,15 @@ function improvesOf(raw) {
 
 function improvesText(idea) {
   return (idea && idea.improves || []).map((item) => item.text || item.id).filter(Boolean).join(', ');
+}
+
+function pendingOwnerSeeds(state) {
+  return (state && state.ownerSeeds || []).filter((row) => row && row.id && !row.consumedAt).slice(0, 20).map((row) => ({
+    id: row.id,
+    text: row.text || '',
+    at: row.at || '',
+    from: 'owner',
+  }));
 }
 
 function ownerLocked(idea) {
@@ -216,6 +225,10 @@ async function buildPackage({ store, fetchImpl }) {
     draft.meta.thinking = false;
     draft.meta.lastWebhookAt = null;
     draft.meta.lastBrainAt = new Date().toISOString();
+    const taken = new Date().toISOString();
+    (draft.ownerSeeds || []).forEach((row) => {
+      if (row && !row.consumedAt) row.consumedAt = taken;
+    });
   });
   return {
     ok: true,
@@ -231,6 +244,7 @@ async function buildPackage({ store, fetchImpl }) {
     loopBack,
     rework,
     ownerNotes,
+    ownerSeeds: pendingOwnerSeeds(state),
     corrections: Array.isArray(state.corrections) ? state.corrections.slice(-50) : [],
     taste,
     tasteText,
@@ -452,6 +466,12 @@ async function applyResult({ store, body, emit, delayMs = 0 }) {
   };
 }
 
+function pushCorrection(draft, row) {
+  draft.corrections = Array.isArray(draft.corrections) ? draft.corrections : [];
+  draft.corrections.push(row);
+  if (draft.corrections.length > 50) draft.corrections.splice(0, draft.corrections.length - 50);
+}
+
 function rememberCorrection(draft, idea, to, why) {
   if (!idea || idea.decidedBy !== 'brain' || idea.status === to) return null;
   const row = {
@@ -462,9 +482,21 @@ function rememberCorrection(draft, idea, to, why) {
     comment: clipText(why, 200),
     at: new Date().toISOString(),
   };
-  draft.corrections = Array.isArray(draft.corrections) ? draft.corrections : [];
-  draft.corrections.push(row);
-  if (draft.corrections.length > 50) draft.corrections.splice(0, draft.corrections.length - 50);
+  pushCorrection(draft, row);
+  return row;
+}
+
+function rememberClear(draft, idea, at) {
+  if (!idea) return null;
+  const row = {
+    pitchId: idea.id,
+    title: idea.title || '',
+    from: idea.status,
+    to: 'archive',
+    comment: 'очищено хозяином, эти идеи не нужны',
+    at,
+  };
+  pushCorrection(draft, row);
   return row;
 }
 
@@ -531,7 +563,7 @@ function replayEvents({ grains, crossings, editor, created, warnings }) {
     if (idea.status === 'slag') {
       events.push({ type: 'judge', message: `Шлак: «${idea.title}». ${idea.reason}` });
     } else if (idea.status === 'rework') {
-      events.push({ type: 'judge', message: `На доработку: «${idea.title}». не хватает: ${idea.missing}` });
+      events.push({ type: 'judge', message: `НА ДОРАБОТКУ: «${idea.title}». не хватает: ${idea.missing}` });
     } else if (idea.status === 'ready') {
       events.push({ type: 'judge', message: `Готовые: «${idea.title}». разложил мозг.` });
     } else if (idea.status === 'puzzle') {
@@ -693,8 +725,10 @@ module.exports = {
   MOVE_LABEL,
   HttpError,
   buildPackage,
+  pendingOwnerSeeds,
   applyResult,
   rememberCorrection,
+  rememberClear,
   moveToSlag,
   patchPitch,
 };

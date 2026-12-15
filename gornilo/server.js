@@ -10,8 +10,8 @@ const { sanitizeSettings, newId, clipText } = require('./lib/defaults');
 const { presentState } = require('./lib/view');
 const { createLlm, llmStatus, maxCalls } = require('./lib/llm');
 const { runCycle } = require('./lib/pipeline');
-const { buildPackage, applyResult, moveToSlag, patchPitch, rememberCorrection, MOVE_LABEL, HttpError } = require('./lib/brain');
-const { advanceKeeper, bumpCycleCount } = require('./lib/keeper');
+const { buildPackage, applyResult, moveToSlag, patchPitch, rememberCorrection, rememberClear, pendingOwnerSeeds, MOVE_LABEL, HttpError } = require('./lib/brain');
+const { advanceKeeper, bumpCycleCount, cycleIsOpen } = require('./lib/keeper');
 const { brainHours, nextRunAt, formatMskHour, acceptanceMessage, alreadyMessage, thinkingMessage } = require('./lib/schedule');
 const { webhookConfig, postWebhook, DEBOUNCE_MS } = require('./lib/webhook');
 
@@ -203,6 +203,7 @@ async function createApp(options = {}) {
           requestedAt,
           queue,
           corrections: (store.read().corrections || []).slice(-50),
+          ownerSeeds: pendingOwnerSeeds(store.read()),
         },
         fetchImpl: options.webhookFetch || options.fetchImpl,
       });
@@ -242,12 +243,13 @@ async function createApp(options = {}) {
     }));
   }
 
-  async function pingKeeper(now) {
+  async function pingKeeper(now, force) {
     return advanceKeeper({
       store,
       hook,
       emit,
       now,
+      force: Boolean(force),
       post: (args) => postWebhook({
         ...args,
         fetchImpl: options.webhookFetch || options.fetchImpl,
@@ -352,6 +354,89 @@ async function createApp(options = {}) {
         sendJson(res, 200, { ok: true, settings: store.read().settings });
         return;
       }
+      if (req.method === 'POST' && pathname === '/api/seeds') {
+        authorize(req);
+        const parsed = await readJson(req);
+        const text = clipText(parsed.text, 4000);
+        if (!text) throw new HttpError(400, 'Нужен непустой текст зерна.');
+        const at = new Date().toISOString();
+        const id = newId();
+        const waiting = cycleIsOpen(store.read().meta);
+        const title = text.length > 140 ? `${text.slice(0, 137)}…` : text;
+        await store.update((draft) => {
+          draft.notes.push({ id, text, at, fromOwner: true });
+          if (draft.notes.length > 100) draft.notes.splice(0, draft.notes.length - 100);
+          draft.ownerSeeds = [{ id, text, at, from: 'owner', consumedAt: null }, ...(draft.ownerSeeds || [])].slice(0, 50);
+          draft.ideas.push({
+            id,
+            status: 'queue',
+            title,
+            essence: text,
+            task: '',
+            analysis: '',
+            pros: '',
+            cons: '',
+            projects: '',
+            firstStep: '',
+            links: [],
+            scores: null,
+            reason: '',
+            comment: '',
+            decision: '',
+            decidedBy: '',
+            missing: '',
+            improves: [],
+            ladderId: '',
+            inputs: ['notes'],
+            fromOwner: true,
+            grainStage: waiting ? 'в очереди на цикл' : 'в синтезе',
+            createdAt: at,
+            updatedAt: at,
+          });
+          if (draft.ideas.length > 500) draft.ideas.splice(0, draft.ideas.length - 500);
+          if (waiting) draft.meta.seedRush = true;
+        });
+        await emit({ type: 'seed', message: `Хозяин вбросил зерно: ${text.slice(0, 180)}` });
+        let woke = false;
+        if (!waiting && hook.configured) {
+          const requestedAt = new Date().toISOString();
+          woke = await postWebhook({
+            url: hook.url,
+            secret: hook.secret,
+            signingSecret: hook.signingSecret,
+            mode: hook.mode,
+            payload: {
+              event: 'gornilo.cycle_requested',
+              requestedAt,
+              queue: store.read().ideas.filter((idea) => idea.status === 'queue').length,
+              source: 'seed',
+              corrections: (store.read().corrections || []).slice(-50),
+              ownerSeeds: pendingOwnerSeeds(store.read()),
+            },
+            fetchImpl: options.webhookFetch || options.fetchImpl,
+          });
+          if (woke) {
+            await store.update((draft) => {
+              draft.meta.thinking = true;
+              draft.meta.cycleOpen = true;
+              draft.meta.cycleStartedAt = requestedAt;
+              draft.meta.requestedAt = requestedAt;
+              draft.meta.lastWebhookAt = requestedAt;
+              draft.meta.nextCycleAt = null;
+              bumpCycleCount(draft, Date.now());
+            });
+          }
+        }
+        sendJson(res, 201, {
+          ok: true,
+          id,
+          at,
+          woke,
+          queued: !woke,
+          enabled: Boolean(store.read().settings && store.read().settings.enabled),
+        });
+        return;
+      }
       if (req.method === 'POST' && pathname === '/api/notes') {
         authorize(req);
         const parsed = await readJson(req);
@@ -378,6 +463,77 @@ async function createApp(options = {}) {
         sendJson(res, 200, { ok: true });
         return;
       }
+      const clearMatch = pathname.match(/^\/api\/folders\/([^/]+)\/clear$/);
+      if (req.method === 'POST' && clearMatch) {
+        authorize(req);
+        const status = decodeURIComponent(clearMatch[1]);
+        const names = {
+          queue: 'Ждут решения',
+          ready: 'ГОТОВЫЕ',
+          puzzle: 'ПАЗЛЫ',
+          rework: 'НА ДОРАБОТКУ',
+          later: 'ОТЛОЖЕНО',
+          slag: 'ШЛАК',
+        };
+        if (!names[status]) throw new HttpError(400, 'Нет такой папки.');
+        const parsed = await readJson(req);
+        if (parsed.confirm !== true) throw new HttpError(400, 'Нужно подтверждение.');
+        const at = new Date().toISOString();
+        const wall = new Date(Date.now() + 3 * 3600 * 1000);
+        const stamp = `${String(wall.getUTCDate()).padStart(2, '0')}.${String(wall.getUTCMonth() + 1).padStart(2, '0')}.${wall.getUTCFullYear()} ${String(wall.getUTCHours()).padStart(2, '0')}:${String(wall.getUTCMinutes()).padStart(2, '0')} МСК`;
+        const note = `очищено хозяином, ${stamp}`;
+        const ids = [];
+        await store.update((draft) => {
+          draft.ideas.forEach((idea) => {
+            if (!idea || idea.status !== status) return;
+            rememberClear(draft, idea, at);
+            idea.clearUndo = {
+              status: idea.status,
+              decision: idea.decision || '',
+              decidedBy: idea.decidedBy || '',
+              comment: idea.comment || '',
+              reason: idea.reason || '',
+            };
+            idea.status = 'archive';
+            idea.comment = note;
+            idea.decision = 'Архив';
+            idea.decidedBy = 'owner';
+            idea.updatedAt = at;
+            ids.push(idea.id);
+          });
+        });
+        if (!ids.length) throw new HttpError(400, 'Папка пуста.');
+        await emit({ type: 'decision', message: `Хозяин очистил папку ${names[status]}: ${ids.length} в архив.` });
+        sendJson(res, 200, { ok: true, status, count: ids.length, ids });
+        return;
+      }
+      const restoreMatch = pathname.match(/^\/api\/folders\/([^/]+)\/restore$/);
+      if (req.method === 'POST' && restoreMatch) {
+        authorize(req);
+        const status = decodeURIComponent(restoreMatch[1]);
+        const parsed = await readJson(req);
+        const wanted = new Set(Array.isArray(parsed.ids) ? parsed.ids : []);
+        let restored = 0;
+        await store.update((draft) => {
+          draft.ideas.forEach((idea) => {
+            if (!idea || idea.status !== 'archive' || !wanted.has(idea.id)) return;
+            const back = idea.clearUndo && idea.clearUndo.status;
+            if (back !== status) return;
+            idea.status = back;
+            idea.decision = idea.clearUndo.decision || '';
+            idea.decidedBy = idea.clearUndo.decidedBy || '';
+            idea.comment = idea.clearUndo.comment || '';
+            idea.reason = idea.clearUndo.reason || '';
+            delete idea.clearUndo;
+            idea.updatedAt = new Date().toISOString();
+            restored += 1;
+          });
+        });
+        if (!restored) throw new HttpError(404, 'Нечего возвращать.');
+        await emit({ type: 'decision', message: `Хозяин вернул ${restored} идей в папку.` });
+        sendJson(res, 200, { ok: true, restored });
+        return;
+      }
       if (req.method === 'POST' && pathname === '/api/decisions') {
         authorize(req);
         const parsed = await readJson(req);
@@ -390,9 +546,10 @@ async function createApp(options = {}) {
         }
         let idea = null;
         await store.update((draft) => {
-          idea = draft.ideas.find((item) => item.id === parsed.id && item.status !== 'archive');
+          idea = draft.ideas.find((item) => item.id === parsed.id);
           if (!idea) return;
           rememberCorrection(draft, idea, parsed.decision, why);
+          if (idea.clearUndo) delete idea.clearUndo;
           const at = new Date().toISOString();
           idea.status = parsed.decision;
           idea.decision = label;
@@ -459,7 +616,14 @@ async function createApp(options = {}) {
           emit,
           delayMs: replayDelay,
         }));
-        if (store.read().settings && store.read().settings.enabled) await pingKeeper();
+        const rush = Boolean(store.read().meta && store.read().meta.seedRush);
+        if (rush) {
+          await store.update((draft) => {
+            draft.meta.seedRush = false;
+            draft.meta.nextCycleAt = new Date().toISOString();
+          });
+        }
+        if ((store.read().settings && store.read().settings.enabled) || rush) await pingKeeper(undefined, rush);
         sendJson(res, 200, result);
         return;
       }

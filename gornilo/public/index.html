@@ -55,6 +55,11 @@ h2{margin:0 0 8px;font:13px/1.2 Consolas,monospace;letter-spacing:.14em;text-tra
 .feed{max-height:280px;overflow:auto;font:12px/1.45 Consolas,monospace}
 .feed div{border-bottom:1px solid rgba(62,230,216,.12);padding:4px 0}
 .pitch p{margin:6px 0}
+.idea-card{display:block;width:100%;text-align:left;cursor:pointer;margin-top:6px;background:transparent;color:inherit;border:1px solid var(--line);border-radius:4px;padding:8px}
+.idea-card:hover{border-color:var(--tq)}
+.idea-card b{display:block}
+.idea-card .ess{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--mu);font-size:13px}
+.idea-card .meta{color:var(--mu);font-size:12px}
 .actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .folders{display:grid;grid-template-columns:1.4fr .8fr;gap:12px;margin-top:12px}
 .cols{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
@@ -85,6 +90,7 @@ a{color:var(--tq)}
       <span class="lamp" id="lamp"></span>
       <span class="mono" id="status"></span>
       <button type="button" id="run">Запустить цикл</button>
+      <button type="button" class="ghost" id="g-archive">Архив</button>
       <button type="button" class="ghost" id="key">Ключ</button>
     </div>
   </header>
@@ -105,7 +111,7 @@ a{color:var(--tq)}
       <div class="cols" id="folders"></div>
     </section>
     <section class="panel">
-      <h2 title="Не подходит ни под один критерий, бесполезная.">Шлак</h2>
+      <h2 title="Не подходит ни под один критерий, бесполезная.">ШЛАК</h2>
       <div class="slag" id="slag"></div>
     </section>
   </div>
@@ -123,14 +129,14 @@ const DECISIONS = [
   ['ready', 'Оставить', ''],
   ['puzzle', 'Пазл', 'ghost'],
   ['later', 'Отложить', 'ghost'],
-  ['rework', 'На доработку', 'warn'],
+  ['rework', 'НА ДОРАБОТКУ', 'warn'],
   ['archive', 'Отказ', 'bad'],
 ];
 const FOLDERS = [
-  ['ready', 'Готовые', 'Сильная законченная идея, самостоятельный проект.'],
-  ['puzzle', 'Пазлы', 'Сильная идея, которая реально улучшает готовые проекты/идеи (технология, функция), сама по себе не реализуется.'],
-  ['later', 'Отложено', 'Хорошие, но сейчас не до них, выбросить жалко.'],
-  ['rework', 'На доработку', 'Сильная, но требует улучшений/новых идей/корректировок.'],
+  ['ready', 'ГОТОВЫЕ', 'Сильная законченная идея, самостоятельный проект.'],
+  ['puzzle', 'ПАЗЛЫ', 'Сильная идея, которая реально улучшает готовые проекты/идеи (технология, функция), сама по себе не реализуется.'],
+  ['later', 'ОТЛОЖЕНО', 'Хорошие, но сейчас не до них, выбросить жалко.'],
+  ['rework', 'НА ДОРАБОТКУ', 'Сильные идеи, которым нужны улучшения или новые идеи'],
 ];
 const SLAG_HINT = 'Не подходит ни под один критерий, бесполезная.';
 const FOCUS = [
@@ -296,7 +302,8 @@ function renderQueue() {
     <textarea id="comment" placeholder="Комментарий к решению"></textarea>
     ${idea.decidedBy === 'brain' ? '<input id="why" data-why placeholder="почему? можно пропустить">' : ''}
     <div class="actions">${DECISIONS.map(([id, label, cls], index) => `<button type="button" class="${cls}" data-decide="${id}">${index + 1}. ${label}</button>`).join('')}</div>
-    <p><button type="button" class="ghost" id="next">Следующая</button> <span class="muted">${queueIndex + 1} / ${queue.length}. Клавиши 1–5 и N.</span></p>`;
+    <p><button type="button" class="ghost" id="next">Следующая</button> <span class="muted">${queueIndex + 1} / ${queue.length}. Клавиши 1–5 и N.</span></p>
+    <p><button type="button" class="ghost" data-clear="queue">Очистить папку</button></p>`;
 }
 function pitchHtml(idea) {
   const links = (idea.links || []).map((link) => `<a href="${esc(link.url)}" target="_blank" rel="noopener">${esc(link.title || link.url)}</a>`).join(' · ');
@@ -310,15 +317,54 @@ function pitchHtml(idea) {
     <p><b>Первый шаг.</b> ${esc(idea.firstStep)}</p>
     ${links ? `<p><b>Источники.</b> ${links}</p>` : ''}`;
 }
+let simpleSortScore = false;
+const simpleLists = {};
+function simpleTime(idea) { return Date.parse(idea.updatedAt || idea.createdAt || '') || 0; }
+function simpleAvg(idea) {
+  const scores = idea && idea.scores;
+  if (!scores || typeof scores !== 'object') return null;
+  const nums = Object.values(scores).map(Number).filter((value) => Number.isFinite(value));
+  if (!nums.length) return null;
+  return nums.reduce((sum, value) => sum + value, 0) / nums.length;
+}
+function simpleSort(ideas) {
+  return ideas.slice().sort((left, right) => {
+    if (simpleSortScore) {
+      const leftScore = simpleAvg(left);
+      const rightScore = simpleAvg(right);
+      if (leftScore == null && rightScore == null) return simpleTime(right) - simpleTime(left);
+      if (leftScore == null) return 1;
+      if (rightScore == null) return -1;
+      if (rightScore !== leftScore) return rightScore - leftScore;
+    }
+    return simpleTime(right) - simpleTime(left);
+  });
+}
+function simpleStamp(idea) {
+  const date = new Date(idea.updatedAt || idea.createdAt || Date.now());
+  const wall = new Date(date.getTime() + 3 * 3600 * 1000);
+  return `${String(wall.getUTCDate()).padStart(2, '0')}.${String(wall.getUTCMonth() + 1).padStart(2, '0')} ${String(wall.getUTCHours()).padStart(2, '0')}:${String(wall.getUTCMinutes()).padStart(2, '0')} МСК`;
+}
+function simpleCard(idea, index, listId, extra) {
+  const avg = simpleAvg(idea);
+  const chips = String(idea.projects || '').split(/[,;•\n]| · /).map((item) => item.trim()).filter(Boolean).slice(0, 4);
+  return `<button type="button" class="idea-card" data-open="${esc(idea.id)}" data-browse-list="${esc(listId)}"><b>${index + 1}. ${esc(idea.title)}</b><span class="ess">${esc(idea.essence || 'нет сути')}</span><span class="meta">${chips.length ? chips.map((item) => esc(item)).join(' · ') : 'проект не указан'} · ${avg == null ? 'нет оценки' : `оценка ${avg.toFixed(1)}`} · ${simpleStamp(idea)}</span>${extra ? `<span class="meta">${esc(extra)}</span>` : ''}</button>`;
+}
 function renderFolders() {
-  document.getElementById('folders').innerHTML = FOLDERS.map(([id, label, hint]) => {
-    const list = (state.folders && state.folders[id]) || [];
-    return `<div><h3 class="mono" title="${esc(hint)}">${label} <span>${list.length}</span></h3>${list.map((idea) => `<button type="button" class="ghost" data-open="${esc(idea.id)}" style="display:block;width:100%;margin-top:6px;text-align:left">${esc(idea.title)}${idea.decidedBy === 'brain' ? ' · разложил мозг' : ''}</button>`).join('') || '<p class="muted">пусто</p>'}</div>`;
+  const sortBar = `<p><button type="button" class="ghost" id="sort-new">новые сверху</button> <button type="button" class="ghost" id="sort-score">по оценке</button></p>`;
+  document.getElementById('folders').innerHTML = sortBar + FOLDERS.map(([id, label, hint]) => {
+    const sorted = simpleSort((state.folders && state.folders[id]) || []);
+    simpleLists[id] = sorted.map((idea) => idea.id);
+    const extraOf = (idea) => id === 'puzzle'
+      ? ((idea.improves || []).map((item) => item.text || item.id).filter(Boolean).join(', ') ? `улучшает: ${(idea.improves || []).map((item) => item.text || item.id).filter(Boolean).join(', ')}` : '')
+      : id === 'rework' ? (idea.missing ? `не хватает: ${idea.missing}` : '') : '';
+    return `<div><h3 class="mono" title="${esc(hint)}">${label} <span>${sorted.length}</span></h3>${sorted.map((idea, index) => simpleCard(idea, index, id, extraOf(idea))).join('') || '<p class="muted">пусто</p>'}<p><button type="button" class="ghost" data-clear="${esc(id)}" ${sorted.length ? '' : 'disabled'}>Очистить папку</button></p></div>`;
   }).join('');
-  const slag = (state.folders && state.folders.slag) || [];
+  const slag = simpleSort((state.folders && state.folders.slag) || []);
+  simpleLists.slag = slag.map((idea) => idea.id);
   const slagHead = document.querySelector('#slag').closest('section').querySelector('h2');
-  if (slagHead) slagHead.textContent = `Шлак ${slag.length}`;
-  document.getElementById('slag').innerHTML = slag.map((idea) => `<article class="card"><button type="button" class="ghost" data-open="${esc(idea.id)}" style="display:block;width:100%;text-align:left"><b>${esc(idea.title)}</b>${idea.decidedBy === 'brain' ? ' · разложил мозг' : ''}</button><p>${esc(idea.reason)}</p></article>`).join('') || '<p class="muted">Шлака нет.</p>';
+  if (slagHead) slagHead.textContent = `ШЛАК ${slag.length}`;
+  document.getElementById('slag').innerHTML = `${slag.map((idea, index) => simpleCard(idea, index, 'slag', idea.reason ? `причина: ${idea.reason}` : '')).join('') || '<p class="muted">Шлака нет.</p>'}<p><button type="button" class="ghost" data-clear="slag" ${slag.length ? '' : 'disabled'}>Очистить папку</button></p>`;
 }
 
 function openKey(message) {
@@ -352,7 +398,7 @@ const HELP_STEPS = [
   'Открой идею в любой папке. Правь текст, напиши комментарий, перенеси в другую папку или верни из Шлака. Сохраняется сразу.',
   'Готовые — сильная законченная идея, самостоятельный проект.',
   'Пазлы — сильная идея, которая реально улучшает готовые проекты/идеи (технология, функция), сама по себе не реализуется.',
-  'На доработку — сильная, но требует улучшений/новых идей/корректировок.',
+  'НА ДОРАБОТКУ — сильные идеи, которым нужны улучшения или новые идеи.',
   'Отложено — хорошие, но сейчас не до них, выбросить жалко.',
   'Шлак — не подходит ни под один критерий, бесполезная.',
   'Выключи Горнило, когда хватит. Если три цикла подряд сломаются, оно выключится само и напишет почему.',
@@ -362,7 +408,7 @@ const MOVES = [
   ['ready', 'Готовые', ''],
   ['puzzle', 'Пазлы', 'ghost'],
   ['later', 'Отложено', 'ghost'],
-  ['rework', 'На доработку', 'warn'],
+  ['rework', 'НА ДОРАБОТКУ', 'warn'],
   ['slag', 'Шлак', 'bad'],
 ];
 function paintSwitch() {
@@ -388,6 +434,30 @@ function paintSwitch() {
   wait.textContent = `ждут твоего решения: ${queue.length}`;
   wait.dataset.id = queue[0] ? queue[0].id : '';
 }
+function folderTitle(id) {
+  const row = FOLDERS.find((item) => item[0] === id);
+  if (row) return row[1];
+  if (id === 'queue') return 'Ждут решения';
+  if (id === 'slag') return 'ШЛАК';
+  return id;
+}
+function ideasOf(id) {
+  if (id === 'queue') return state.queue || [];
+  return (state.folders && state.folders[id]) || [];
+}
+function askSimpleClear(id) {
+  const ideas = ideasOf(id);
+  if (!ideas.length) return;
+  const name = folderTitle(id);
+  const word = ideas.length > 5 ? '<label>Введите слово «очистить»<input id="clear-word" autocomplete="off"></label>' : '';
+  openModal(`<h2>Очистить папку</h2><p>Убрать все ${ideas.length} идей из папки ${esc(name)} в архив?</p>${word}<p><button type="button" id="clear-no">Отмена</button> <button type="button" class="bad" id="clear-yes" data-clear-yes="${esc(id)}">Очистить</button></p><p id="clear-err" style="color:var(--red)"></p>`);
+  const cancel = document.getElementById('clear-no');
+  if (cancel) cancel.focus();
+}
+function openArchive() {
+  const ideas = state.archive || [];
+  openModal(`<h2>АРХИВ · ${ideas.length}</h2>${ideas.map((idea) => `<button type="button" class="ghost" data-open="${esc(idea.id)}" style="display:block;width:100%;text-align:left;margin-top:6px">${esc(idea.title)}</button>`).join('') || '<p>Архив пуст. Откройте идею и перенесите её в папку.</p>'}`);
+}
 function openHelp() {
   openModal(`<h2>Как работать</h2><ol>${HELP_STEPS.map((step) => `<li>${esc(step)}</li>`).join('')}</ol>`);
   document.getElementById('modal').dataset.help = '1';
@@ -395,6 +465,7 @@ function openHelp() {
 function fieldBox(idea, key, label) {
   return `<label>${label}<textarea data-field="${key}">${esc(idea[key] || '')}</textarea></label>`;
 }
+let simpleBrowse = [];
 function openIdea(id) {
   const lists = Object.values(state.folders || {}).concat([state.queue || []]);
   const idea = lists.flat().find((item) => item.id === id);
@@ -415,6 +486,7 @@ function openIdea(id) {
     <label>Комментарий<textarea data-field="comment">${esc(idea.comment || '')}</textarea></label>
     ${idea.reason ? `<p><b>Причина.</b> ${esc(idea.reason)}</p>` : ''}
     ${idea.decidedBy === 'brain' ? '<label>почему?<input id="why" data-why placeholder="можно пропустить"></label>' : ''}
+    <p><button type="button" data-step="-1">← предыдущая</button> <button type="button" data-step="1">следующая →</button></p>
     <p><button type="button" id="save-idea" data-id="${esc(idea.id)}">Сохранить</button></p>
     <div class="actions">${MOVES.map(([key, label, cls]) => `<button type="button" class="${cls}" data-decide="${key}" data-id="${esc(idea.id)}">${label}</button>`).join('')}</div>`);
 }
@@ -428,6 +500,34 @@ document.body.addEventListener('click', (event) => {
     guarded(() => commit((settings) => { settings.enabled = !(state.settings && state.settings.enabled); }));
   }
   if (target.id === 'g-help') openHelp();
+  if (target.id === 'g-archive') openArchive();
+  if (target.id === 'clear-no') closeModal();
+  if (target.dataset.clearYes) {
+    const typed = (document.getElementById('clear-word') || {}).value || '';
+    const count = ideasOf(target.dataset.clearYes).length;
+    if (count > 5 && typed.trim().toLowerCase() !== 'очистить') {
+      document.getElementById('clear-err').textContent = 'Введите слово «очистить».';
+      return;
+    }
+    const status = target.dataset.clearYes;
+    guarded(async () => {
+      const result = await live.clearFolder(status);
+      closeModal();
+      await refresh();
+      showToast('Папка очищена', 'ok');
+      const undo = document.createElement('button');
+      undo.type = 'button';
+      undo.className = 'ghost';
+      undo.textContent = 'Отменить';
+      undo.onclick = () => guarded(async () => {
+        await live.restoreFolder(status, result.ids || []);
+        await refresh();
+        showToast('Папка возвращена', 'ok');
+      });
+      document.getElementById('toast-text').appendChild(document.createTextNode(' '));
+      document.getElementById('toast-text').appendChild(undo);
+    });
+  }
   if (target.id === 'g-wait') {
     event.preventDefault();
     const id = target.dataset.id;
@@ -464,7 +564,24 @@ document.body.addEventListener('click', (event) => {
     queueIndex = Number(target.dataset.queueIndex);
     renderQueue();
   }
-  if (target.dataset.open) openIdea(target.dataset.open);
+  if (target.dataset.clear) askSimpleClear(target.dataset.clear);
+  if (target.id === 'sort-new' || target.id === 'sort-score') {
+    simpleSortScore = target.id === 'sort-score';
+    renderFolders();
+  }
+  if (target.dataset.step) {
+    const current = (document.getElementById('save-idea') || {}).dataset || {};
+    const index = simpleBrowse.indexOf(current.id);
+    if (index >= 0 && simpleBrowse.length) {
+      const next = simpleBrowse[(index + Number(target.dataset.step) + simpleBrowse.length) % simpleBrowse.length];
+      openIdea(next);
+    }
+  }
+  if (target.dataset.open) {
+    const listId = target.dataset.browseList;
+    if (listId && simpleLists[listId]) simpleBrowse = simpleLists[listId].slice();
+    openIdea(target.dataset.open);
+  }
   if (target.id === 'save-token') {
     const value = document.getElementById('token').value.trim();
     guarded(async () => {

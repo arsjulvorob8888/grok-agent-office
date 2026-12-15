@@ -26,6 +26,8 @@ function publicIdea(idea) {
     reworkNote: idea.reworkNote || '',
     ladderId: idea.ladderId || '',
     inputs: Array.isArray(idea.inputs) ? idea.inputs : [],
+    fromOwner: idea.fromOwner === true,
+    grainStage: idea.grainStage || '',
     createdAt: idea.createdAt || null,
     updatedAt: idea.updatedAt || null,
   };
@@ -69,10 +71,17 @@ function presentState(state, extra) {
     settings: state.settings,
     queue,
     folders,
+    archive: ideas.filter((idea) => idea.status === 'archive').map(publicIdea),
     progress: { decided, total: decided + queue.length },
     events: Array.isArray(state.events) ? state.events.slice(-80) : [],
     notes: Array.isArray(state.notes) ? state.notes : [],
     corrections: Array.isArray(state.corrections) ? state.corrections.slice(-50) : [],
+    ownerSeeds: (Array.isArray(state.ownerSeeds) ? state.ownerSeeds : []).filter((row) => row && !row.consumedAt).slice(0, 20).map((row) => ({
+      id: row.id,
+      text: row.text || '',
+      at: row.at || '',
+      from: 'owner',
+    })),
   };
 }
 

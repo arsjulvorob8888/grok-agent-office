@@ -26,7 +26,15 @@
 }
 ```
 
-`corrections` — последние 50 переносов идей, которые разложил мозг (`decidedBy` был `brain`). Поле `comment` — необязательное «почему?». У сторожа в теле ещё есть `source: "keeper"`. Тот же массив есть в `GET /api/brain/next` и в `GET /api/state`.
+`corrections` — последние 50 переносов идей, которые разложил мозг (`decidedBy` был `brain`). Поле `comment` — необязательное «почему?». У сторожа в теле ещё есть `source: "keeper"`. Кнопка «✦ Искра» шлёт `source: "seed"` и массив `ownerSeeds` — зерна хозяина, их обрабатывать первыми:
+
+```json
+"ownerSeeds": [
+  { "id": "g_seed", "text": "Своя искра про резюме", "at": "2026-12-15T17:28:00.000Z", "from": "owner" }
+]
+```
+
+Тот же массив есть в `GET /api/brain/next` (пока пакет не забран) и в `GET /api/state`. `corrections` тоже остаётся в теле.
 
 Подпись, если задан `BRAIN_WEBHOOK_SIGNING_SECRET`: ключ HMAC — сама строка секрета, без перевода из hex. `t` — unix-секунды, `sig = hex(HMAC-SHA256(secret, t + "." + body))`, заголовок `X-Gornilo-Signature: t=<t>,v1=<sig>`. Заголовка `Authorization` нет.
 
