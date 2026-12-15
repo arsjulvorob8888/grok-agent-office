@@ -54,17 +54,17 @@ const INPUTS = [
 ];
 
 const LADDER = [
-  { id: 'devops', title: 'DevOps-карьера и удалёнка', kind: 'topic' },
-  { id: 'trading', title: 'Трейдинг/Мосбиржа', kind: 'topic' },
-  { id: 'poker', title: 'Покер', kind: 'topic' },
-  { id: 'army', title: 'Военная служба', kind: 'topic' },
-  { id: 'business', title: 'Свой бизнес', kind: 'topic' },
-  { id: 'project', title: 'Новый проект', kind: 'topic' },
+  { id: 'devops', title: 'DevOps-карьера и удалёнка', kind: 'topic', priority: 2 },
+  { id: 'trading', title: 'Трейдинг/Мосбиржа', kind: 'topic', priority: 2 },
+  { id: 'poker', title: 'Покер', kind: 'topic', priority: 2 },
+  { id: 'army', title: 'Военная служба', kind: 'topic', priority: 2 },
+  { id: 'business', title: 'Свой бизнес', kind: 'topic', priority: 2 },
+  { id: 'project', title: 'Новый проект', kind: 'topic', priority: 2 },
 ];
 
 const FOCUS_MODES = ['all', 'several', 'one', 'topic', 'task', 'mini'];
 const DIVERSITY = ['close', 'mixed', 'incompatible'];
-const KINDS = ['topic', 'task', 'mini'];
+const KINDS = ['topic', 'task', 'mini', 'project', 'problem', 'question'];
 const INPUT_IDS = INPUTS.map((item) => item.id);
 
 function clone(value) {
@@ -148,7 +148,13 @@ function sanitizeLadderItem(input) {
   const title = clipText(input.title, 200);
   if (!title) return null;
   const kind = KINDS.includes(input.kind) ? input.kind : 'topic';
-  return { id: clipText(input.id, 40) || newId(), title, kind };
+  const priority = Number(input.priority);
+  return {
+    id: clipText(input.id, 40) || newId(),
+    title,
+    kind,
+    priority: priority === 1 || priority === 3 ? priority : 2,
+  };
 }
 
 function sanitizeAsk(input) {

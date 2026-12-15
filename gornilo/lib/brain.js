@@ -282,7 +282,12 @@ async function deliverPackage({ store, fetchImpl }) {
       task: (settings.ask && settings.ask.task) || '',
       question: (settings.ask && settings.ask.question) || '',
     },
-    ladderItems: settings.ladder,
+    ladderItems: (settings.ladder || []).map((item) => ({
+      id: item.id,
+      title: item.title,
+      kind: item.kind || 'topic',
+      priority: item.priority === 1 || item.priority === 3 ? item.priority : 2,
+    })),
     focused,
     inputs,
     loopBack,
@@ -407,6 +412,10 @@ async function applyResult({ store, body, emit, delayMs = 0 }) {
     const essence = clipText(row.essence, 800);
     if (!title || !essence) {
       warnings.push('Питч без названия или сути пропущен.');
+      continue;
+    }
+    if (!ladderIds.has(row.ladderId)) {
+      warnings.push(`«${title}»: пункта нет в списке хозяина.`);
       continue;
     }
     if (placed.has(norm(title))) {
