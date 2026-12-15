@@ -55,7 +55,7 @@
     if (!toast) {
       toast = document.createElement('div');
       toast.id = 'live-toast';
-      toast.style.cssText = 'position:fixed;left:50%;top:72px;transform:translateX(-50%);z-index:90;width:min(680px,calc(100% - 32px));background:#102226;color:#e7fff9;border:1px solid #3ee6d8;border-radius:4px;padding:16px 44px 16px 16px;cursor:pointer;box-shadow:0 12px 40px rgba(0,0,0,.45)';
+      toast.style.cssText = 'position:fixed;left:50%;top:72px;transform:translateX(-50%);z-index:11000;width:min(680px,calc(100% - 32px));background:#102226;color:#e7fff9;border:1px solid #3ee6d8;border-radius:4px;padding:16px 44px 16px 16px;cursor:pointer;box-shadow:0 12px 40px rgba(0,0,0,.45)';
       toast.innerHTML = '<button type="button" data-live-x aria-label="Закрыть" style="position:absolute;top:8px;right:8px;background:transparent;color:#ffb547;border:1px solid rgba(255,181,71,.5);width:32px;height:32px">✕</button><p id="live-toast-text" style="margin:0"></p>';
       document.body.appendChild(toast);
       toast.addEventListener('click', (event) => {
@@ -587,15 +587,19 @@
       ['later', 'Отложено'],
       ['rework', 'НА ДОРАБОТКУ'],
       ['slag', 'Шлак'],
-    ].map(([id, label]) => `<button type="button" data-move="${id}">${label}</button>`).join('');
+    ].map(([id, label]) => {
+      const on = idea.status === id;
+      return `<button type="button" data-move="${id}" aria-pressed="${on ? 'true' : 'false'}" style="${on ? 'background:#145c45;color:#d8ffe8;border:2px solid #ffd98a' : ''}">${label}</button>`;
+    }).join('');
     const improves = improvesLine(idea);
     return `<p>${esc(STATUS_LABEL[idea.status] || idea.status)}${mark ? ` · ${mark}` : ''}${improves ? ` · улучшает: ${esc(improves)}` : ''}${idea.missing ? ` · не хватает: ${esc(idea.missing)}` : ''}</p>
       ${fields}
       <label style="display:block;margin-top:8px">Ссылки, по одной в строке<textarea data-field="links" style="width:100%;min-height:52px;background:#0d1a1e;color:#eaf7f8;border:1px solid rgba(62,230,216,.35);padding:8px">${esc(links)}</textarea></label>
       <label style="display:block;margin-top:8px">Комментарий<textarea data-field="comment" style="width:100%;min-height:52px;background:#0d1a1e;color:#eaf7f8;border:1px solid rgba(62,230,216,.35);padding:8px">${esc(idea.comment || '')}</textarea></label>
       ${idea.decidedBy === 'brain' ? '<label style="display:block;margin-top:8px">почему?<input data-why placeholder="можно пропустить" style="width:100%;background:#0d1a1e;color:#eaf7f8;border:1px solid rgba(62,230,216,.35);padding:8px"></label>' : ''}
+      <p id="g-work-msg" style="min-height:1.2em;font-weight:700"></p>
       <p><button type="button" data-save="${esc(idea.id)}">Сохранить</button></p>
-      <div style="display:flex;flex-wrap:wrap;gap:6px">${moves}</div>`;
+      <div style="display:flex;flex-wrap:wrap;gap:6px;position:relative;z-index:3">${moves}</div>`;
   }
 
   function formBody(root) {
@@ -609,27 +613,80 @@
     return body;
   }
 
+  const MOVE_NAME = {
+    queue: 'Ждут решения',
+    ready: 'ГОТОВЫЕ',
+    puzzle: 'ПАЗЛЫ',
+    later: 'ОТЛОЖЕНО',
+    rework: 'НА ДОРАБОТКУ',
+    slag: 'ШЛАК',
+  };
+
+  function workMessage(root, text, bad) {
+    const node = root && root.querySelector('#g-work-msg');
+    if (!node) return;
+    node.textContent = text;
+    node.style.color = bad ? '#ff6b5e' : '#138a4c';
+  }
+
+  function ownerHint(error) {
+    if (error && (error.status === 401 || error.status === 503)) return 'Введи ключ хозяина — кнопка Ключ вверху';
+    return (error && error.message) || 'Не вышло.';
+  }
+
   async function saveWork(id, root) {
-    const body = formBody(root);
-    await live.patchPitch(id, body);
-    showToast('Принято. Правка сохранена', 'ok');
-    await refresh();
+    const button = root.querySelector('[data-save]');
+    if (button) button.disabled = true;
+    try {
+      await live.patchPitch(id, formBody(root));
+      workMessage(root, 'Сохранено', false);
+      showToast('Сохранено', 'ok');
+      await refresh();
+    } catch (error) {
+      workMessage(root, ownerHint(error), true);
+    } finally {
+      if (button) button.disabled = false;
+    }
   }
 
   async function moveWork(id, decision, root) {
-    const comment = (root.querySelector('[data-field="comment"]') || {}).value || '';
+    const button = root.querySelector(`[data-move="${decision}"]`);
+    if (button) button.disabled = true;
+    let comment = (root.querySelector('[data-field="comment"]') || {}).value || '';
     const why = (root.querySelector('[data-why]') || {}).value || '';
     if ((decision === 'rework' || decision === 'slag') && !comment.trim()) {
-      showToast('Ошибка. Напиши, зачем переделка или шлак.', 'bad');
-      return;
+      comment = decision === 'slag' ? 'в шлак' : 'на доработку';
     }
-    await live.decide(id, decision, comment, why);
-    showToast('Принято. Идея перенесена', 'ok');
-    await refresh();
-    const idea = allIdeas().find((item) => item.id === id);
-    if (idea) {
-      window.GorniloLiveIdea = idea;
-      openLivePitch();
+    const before = allIdeas().find((item) => item.id === id);
+    const from = before ? before.status : 'queue';
+    try {
+      await live.decide(id, decision, comment, why);
+      const name = MOVE_NAME[decision] || decision;
+      showUndo(`Перенесено в ${name} ·`, async () => {
+        const back = (from === 'slag' || from === 'rework') ? ((before && (before.reason || before.comment)) || 'возврат') : '';
+        await live.decide(id, from, back, '');
+        await refresh();
+        const backIdea = allIdeas().find((item) => item.id === id);
+        if (backIdea) {
+          window.GorniloLiveIdea = backIdea;
+          openLivePitch();
+        }
+        showToast('Возвращено на место', 'ok');
+      });
+      await refresh();
+      const here = browseIds.indexOf(id);
+      const nextId = browseIds.length > 1 ? browseIds[(here < 0 ? 0 : here + 1) % browseIds.length] : '';
+      const next = nextId && nextId !== id ? allIdeas().find((item) => item.id === nextId) : null;
+      const shown = next || allIdeas().find((item) => item.id === id);
+      if (shown) {
+        selectedId = shown.id;
+        window.GorniloLiveIdea = shown;
+        paintCard();
+        openLivePitch();
+      }
+    } catch (error) {
+      if (button) button.disabled = false;
+      workMessage(root, ownerHint(error), true);
     }
   }
 
@@ -647,9 +704,9 @@
 
   function bindWork(root) {
     const save = root.querySelector('[data-save]');
-    if (save) save.onclick = () => saveWork(save.getAttribute('data-save'), root).catch((error) => showToast(`Ошибка. ${error.message}`, 'bad'));
+    if (save) save.onclick = () => saveWork(save.getAttribute('data-save'), root);
     root.querySelectorAll('[data-move]').forEach((button) => {
-      button.onclick = () => moveWork(save ? save.getAttribute('data-save') : '', button.getAttribute('data-move'), root).catch((error) => showToast(`Ошибка. ${error.message}`, 'bad'));
+      button.onclick = () => moveWork(save ? save.getAttribute('data-save') : '', button.getAttribute('data-move'), root);
     });
   }
 
