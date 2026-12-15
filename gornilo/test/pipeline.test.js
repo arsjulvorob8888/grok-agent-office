@@ -78,6 +78,8 @@ test('внутренняя нейросеть кладёт питч в очер�
     assert.match(idea.essence, /раздача/);
     assert.match(idea.firstStep, /отказ/);
     assert.equal(idea.task.includes('DevOps'), true);
+    assert.equal(idea.scores.novelty, 4);
+    assert.equal(idea.scores.fit, 4);
   } finally {
     await store.close();
   }

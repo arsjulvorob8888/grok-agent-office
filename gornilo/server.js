@@ -10,7 +10,7 @@ const { sanitizeSettings, newId, clipText } = require('./lib/defaults');
 const { presentState } = require('./lib/view');
 const { createLlm, llmStatus, maxCalls } = require('./lib/llm');
 const { runCycle } = require('./lib/pipeline');
-const { buildPackage, applyResult, DECISION_LABEL, HttpError } = require('./lib/brain');
+const { buildPackage, applyResult, moveToSlag, patchPitch, DECISION_LABEL, HttpError } = require('./lib/brain');
 const { brainHours, nextRunAt, formatMskHour, acceptanceMessage, alreadyMessage, thinkingMessage } = require('./lib/schedule');
 const { webhookConfig, postWebhook, DEBOUNCE_MS } = require('./lib/webhook');
 
@@ -355,6 +355,32 @@ async function createApp(options = {}) {
         });
         if (!idea) throw new HttpError(404, 'Идея для решения не найдена.');
         sendJson(res, 200, { ok: true });
+        return;
+      }
+      const slagMatch = pathname.match(/^\/api\/pitch\/([^/]+)\/slag$/);
+      if (req.method === 'POST' && slagMatch) {
+        authorize(req);
+        const parsed = await readJson(req);
+        const result = await moveToSlag({
+          store,
+          id: decodeURIComponent(slagMatch[1]),
+          reason: parsed.reason,
+          emit,
+        });
+        sendJson(res, 200, result);
+        return;
+      }
+      const pitchMatch = pathname.match(/^\/api\/pitch\/([^/]+)$/);
+      if (req.method === 'PATCH' && pitchMatch) {
+        authorize(req);
+        const parsed = await readJson(req);
+        const result = await patchPitch({
+          store,
+          id: decodeURIComponent(pitchMatch[1]),
+          body: parsed,
+          emit,
+        });
+        sendJson(res, 200, result);
         return;
       }
       if (req.method === 'POST' && pathname === '/api/cycle') {
