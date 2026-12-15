@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('crypto');
 const http = require('http');
 const fs = require('fs');
 const os = require('os');
@@ -291,6 +292,46 @@ test('вебхук будит мозг сразу и не отдаёт секр�
     assert.equal(cleared.json.cycle.requestedAt, null);
     assert.equal(cleared.json.cycle.brainRecent, true);
     assert.equal(cleared.raw.includes('hook-secret-value'), false);
+  } finally {
+    await app.close();
+  }
+});
+
+test('вебхук подписывается HMAC и не шлёт Bearer', async () => {
+  const secret = '0123456789abcdef'.repeat(4);
+  const calls = [];
+  const app = await createApp({
+    databaseUrl: '',
+    dataFile: tmpFile(),
+    token: 'test-token',
+    replayDelay: 0,
+    webhookUrl: 'https://brain.example/hook',
+    webhookSecret: 'old-bearer-secret',
+    webhookSigningSecret: secret,
+    webhookFetch: async (url, opts) => {
+      calls.push({ url, headers: opts.headers, body: opts.body });
+      return { status: 200 };
+    },
+    fetchImpl: async () => fakeFetch(),
+    llm: { configured: false, model: null, message: 'нет ключа нейросети' },
+  });
+  const port = await listen(app.server);
+  try {
+    const cycle = await request(port, 'POST', '/api/cycle', {}, 'test-token');
+    assert.equal(cycle.json.woke, true);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].headers.Authorization, undefined);
+    assert.equal(calls[0].headers['Content-Type'], 'application/json');
+    const header = calls[0].headers['X-Gornilo-Signature'];
+    const match = /^t=(\d+),v1=([0-9a-f]+)$/.exec(header);
+    assert.ok(match);
+    const expected = crypto.createHmac('sha256', secret).update(`${match[1]}.${calls[0].body}`).digest('hex');
+    assert.equal(match[2], expected);
+    assert.equal(calls[0].body, JSON.stringify(JSON.parse(calls[0].body)));
+    const state = await request(port, 'GET', '/api/state');
+    assert.equal(state.json.brainWebhook, true);
+    assert.equal(state.raw.includes(secret), false);
+    assert.equal(state.raw.includes('old-bearer-secret'), false);
   } finally {
     await app.close();
   }

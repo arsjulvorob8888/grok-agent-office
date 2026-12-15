@@ -190,7 +190,9 @@ async function createApp(options = {}) {
       woke = await postWebhook({
         url: hook.url,
         secret: hook.secret,
-        body: { event: 'gornilo.cycle_requested', requestedAt, queue },
+        signingSecret: hook.signingSecret,
+        mode: hook.mode,
+        payload: { event: 'gornilo.cycle_requested', requestedAt, queue },
         fetchImpl: options.webhookFetch || options.fetchImpl,
       });
       if (woke) await store.update((draft) => { draft.meta.thinking = true; });

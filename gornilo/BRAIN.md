@@ -6,7 +6,11 @@
 
 Сначала `GET /api/brain/next`. Потом один `POST /api/brain/result` с тем же `cycleId`. Повтор того же пакета отвечает `409`.
 
-Кнопка «Запустить цикл» без ключа нейросети оставляет заявку (`cycle.requestedAt`). Если заданы `BRAIN_WEBHOOK_URL` (только https) и `BRAIN_WEBHOOK_SECRET`, сервер сразу делает `POST` на этот адрес: заголовок `Authorization: Bearer`, тело `{"event":"gornilo.cycle_requested","requestedAt","queue"}`. Таймаут 10 секунд и один повтор. Пока заявка висит, повторный вызов не чаще раза в 5 минут. Секрет в `/api/state` не входит, там только `brainWebhook: true/false`.
+Кнопка «Запустить цикл» без ключа нейросети оставляет заявку (`cycle.requestedAt`). Если задан `BRAIN_WEBHOOK_URL` (только https) и секрет, сервер сразу делает `POST` на этот адрес. Тело одно и то же: `{"event":"gornilo.cycle_requested","requestedAt","queue"}`, и подписывается именно эта строка `JSON.stringify`.
+
+Подпись, если задан `BRAIN_WEBHOOK_SIGNING_SECRET`: ключ HMAC — сама строка секрета, без перевода из hex. `t` — unix-секунды, `sig = hex(HMAC-SHA256(secret, t + "." + body))`, заголовок `X-Gornilo-Signature: t=<t>,v1=<sig>`. Заголовка `Authorization` нет.
+
+Если задан только старый `BRAIN_WEBHOOK_SECRET`, остаётся `Authorization: Bearer`. Таймаут 10 секунд и один повтор. Пока заявка висит, повторный вызов не чаще раза в 5 минут. Секрет в `/api/state` не входит: `brainWebhook` равен `true`, если есть адрес и любой из секретов.
 
 Успешные `GET /api/brain/next` и `POST /api/brain/result` снимают заявку и «мозг думает». Часы запасного запуска задаёт `BRAIN_SCHEDULE` (по умолчанию 9, 11, 13, 15, 17, 19, 21, 23 МСК). Если вебхук не ответил, хозяин видит заявку и ближайший час по этому расписанию.
 
