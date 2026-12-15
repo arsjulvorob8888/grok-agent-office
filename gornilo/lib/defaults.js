@@ -1,0 +1,228 @@
+// Стартовые входы и лестница. Входы не сужаются лестницей.
+
+const INPUTS = [
+  {
+    id: 'science',
+    title: 'Наука',
+    enabled: true,
+    caption: 'Статьи и научные ленты. Нейросеть берёт отсюда сырьё для идей и не подгоняет его под лестницу.',
+    sources: [
+      { id: 'arxiv-ai', title: 'arXiv cs.AI', url: 'https://export.arxiv.org/rss/cs.AI' },
+      { id: 'arxiv-qfin', title: 'arXiv q-fin', url: 'https://export.arxiv.org/rss/q-fin' },
+      { id: 'arxiv-qbio', title: 'arXiv q-bio.NC', url: 'https://export.arxiv.org/rss/q-bio.NC' },
+      { id: 'habr', title: 'Хабр', url: 'https://habr.com/ru/rss/articles/' },
+      { id: 'sciencedaily', title: 'ScienceDaily', url: 'https://www.sciencedaily.com/rss/all.xml' },
+      { id: 'nature', title: 'Nature', url: 'https://www.nature.com/nature.rss' },
+    ],
+  },
+  {
+    id: 'market',
+    title: 'Рынок',
+    enabled: true,
+    caption: 'Новости российского рынка и публичные данные Мосбиржи. Это сырьё, не фильтр задач.',
+    sources: [
+      { id: 'rbc', title: 'РБК', url: 'https://rssexport.rbc.ru/rbcnews/news/30/full.rss' },
+      { id: 'interfax', title: 'Интерфакс', url: 'https://www.interfax.ru/rss.asp' },
+      { id: 'smartlab', title: 'Смарт-Лаб', url: 'https://smart-lab.ru/rss/' },
+      { id: 'moex', title: 'MOEX ISS', url: 'https://iss.moex.com/iss/engines/stock/markets/shares/boards/TQBR/securities.json?iss.meta=off&iss.only=securities&securities.columns=SECID,SHORTNAME' },
+    ],
+  },
+  {
+    id: 'literature',
+    title: 'Литература',
+    enabled: true,
+    caption: 'Книги и короткие выписки. Нейросеть опирается только на эти заметки и не выдумывает цитаты.',
+    sources: [
+      { id: 'taleb', title: 'Талеб. Антихрупкость', note: 'Небольшой ущерб может закалять систему, если есть запас и быстрый откат.' },
+      { id: 'munger', title: 'Мангер. Решётка моделей', note: 'Решение проверяют несколькими независимыми моделями, а не одной красивой историей.' },
+    ],
+  },
+  {
+    id: 'networks',
+    title: 'Нейросети',
+    enabled: true,
+    caption: 'Свободный поиск, включая абсурдные идеи. Лестница этот вход не сужает.',
+    sources: [],
+  },
+  {
+    id: 'notes',
+    title: 'Заметки',
+    enabled: true,
+    caption: 'Заметки хозяина из формы на странице и из POST /api/notes.',
+    sources: [],
+  },
+];
+
+const LADDER = [
+  { id: 'devops', title: 'DevOps-карьера и удалёнка', kind: 'topic' },
+  { id: 'trading', title: 'Трейдинг/Мосбиржа', kind: 'topic' },
+  { id: 'poker', title: 'Покер', kind: 'topic' },
+  { id: 'army', title: 'Военная служба', kind: 'topic' },
+  { id: 'business', title: 'Свой бизнес', kind: 'topic' },
+  { id: 'project', title: 'Новый проект', kind: 'topic' },
+];
+
+const FOCUS_MODES = ['all', 'several', 'one', 'topic', 'task', 'mini'];
+const DIVERSITY = ['close', 'mixed', 'incompatible'];
+const KINDS = ['topic', 'task', 'mini'];
+const INPUT_IDS = INPUTS.map((item) => item.id);
+
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function defaultSettings() {
+  return {
+    inputs: clone(INPUTS),
+    ladder: clone(LADDER),
+    focus: { mode: 'all', ids: [] },
+    diversity: 'mixed',
+  };
+}
+
+function defaultState() {
+  return {
+    version: 1,
+    settings: defaultSettings(),
+    ideas: [],
+    notes: [],
+    events: [],
+    meta: {
+      ticks: 0,
+      lastAt: null,
+      lastError: null,
+      running: false,
+      inputCursor: 0,
+    },
+  };
+}
+
+function clipText(value, limit) {
+  const clean = String(value || '').replace(/\s+/g, ' ').trim();
+  if (clean.length <= limit) return clean;
+  return clean.slice(0, limit);
+}
+
+function httpUrl(value) {
+  try {
+    const url = new URL(String(value || '').trim());
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+    return url.href;
+  } catch (_) {
+    return '';
+  }
+}
+
+function sanitizeSource(input, kind) {
+  if (!input || typeof input !== 'object') return null;
+  const title = clipText(input.title, 160);
+  if (!title) return null;
+  if (kind === 'literature') {
+    const note = clipText(input.note, 800);
+    if (!note) return null;
+    return { id: clipText(input.id, 40) || newId(), title, note };
+  }
+  const url = httpUrl(input.url);
+  if (!url) return null;
+  return { id: clipText(input.id, 40) || newId(), title, url };
+}
+
+function sanitizeLadderItem(input) {
+  if (!input || typeof input !== 'object') return null;
+  const title = clipText(input.title, 200);
+  if (!title) return null;
+  const kind = KINDS.includes(input.kind) ? input.kind : 'topic';
+  return { id: clipText(input.id, 40) || newId(), title, kind };
+}
+
+function sanitizeSettings(input, base) {
+  const settings = clone(base || defaultSettings());
+  const incoming = input && typeof input === 'object' ? input : {};
+  if (Array.isArray(incoming.inputs)) {
+    for (const row of incoming.inputs) {
+      if (!row || !INPUT_IDS.includes(row.id)) continue;
+      const known = settings.inputs.find((item) => item.id === row.id);
+      if (typeof row.enabled === 'boolean') known.enabled = row.enabled;
+      if (typeof row.caption === 'string') known.caption = clipText(row.caption, 400);
+      if (row.id === 'networks' || row.id === 'notes') {
+        known.sources = [];
+        continue;
+      }
+      if (Array.isArray(row.sources)) {
+        const kind = row.id === 'literature' ? 'literature' : 'feed';
+        known.sources = row.sources.slice(0, 30).map((source) => sanitizeSource(source, kind)).filter(Boolean);
+      }
+    }
+  }
+  if (Array.isArray(incoming.ladder)) {
+    const ladder = incoming.ladder.slice(0, 40).map(sanitizeLadderItem).filter(Boolean);
+    const seen = new Set();
+    settings.ladder = ladder.filter((item) => {
+      if (seen.has(item.id)) return false;
+      seen.add(item.id);
+      return true;
+    });
+  }
+  const focus = incoming.focus && typeof incoming.focus === 'object' ? incoming.focus : {};
+  if (FOCUS_MODES.includes(focus.mode)) settings.focus.mode = focus.mode;
+  const ids = Array.isArray(focus.ids) ? focus.ids.map((id) => clipText(id, 40)).filter(Boolean) : settings.focus.ids;
+  const knownIds = new Set(settings.ladder.map((item) => item.id));
+  settings.focus.ids = ids.filter((id) => knownIds.has(id)).slice(0, 20);
+  if (settings.focus.mode === 'one') settings.focus.ids = settings.focus.ids.slice(0, 1);
+  if (DIVERSITY.includes(incoming.diversity)) settings.diversity = incoming.diversity;
+  return settings;
+}
+
+function normalizeState(input) {
+  const state = defaultState();
+  if (!input || typeof input !== 'object') return state;
+  state.settings = sanitizeSettings(input.settings, state.settings);
+  state.ideas = Array.isArray(input.ideas) ? input.ideas.slice(-500) : [];
+  state.notes = Array.isArray(input.notes) ? input.notes.slice(-100) : [];
+  state.events = Array.isArray(input.events) ? input.events.slice(-200) : [];
+  const meta = input.meta && typeof input.meta === 'object' ? input.meta : {};
+  state.meta.ticks = Number.isFinite(meta.ticks) ? meta.ticks : 0;
+  state.meta.lastAt = typeof meta.lastAt === 'string' ? meta.lastAt : null;
+  state.meta.lastError = typeof meta.lastError === 'string' ? meta.lastError : null;
+  state.meta.inputCursor = Number.isFinite(meta.inputCursor) ? meta.inputCursor : 0;
+  state.meta.running = false;
+  if (meta.brain && typeof meta.brain.cycleId === 'string' && Array.isArray(meta.brain.urls)) {
+    state.meta.brain = {
+      cycleId: meta.brain.cycleId,
+      at: typeof meta.brain.at === 'string' ? meta.brain.at : null,
+      urls: meta.brain.urls.filter((url) => typeof url === 'string').slice(0, 200),
+    };
+  }
+  return state;
+}
+
+function newId() {
+  return `g_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function focusedLadder(settings) {
+  const ladder = settings.ladder || [];
+  const mode = settings.focus && settings.focus.mode;
+  const ids = new Set((settings.focus && settings.focus.ids) || []);
+  if (mode === 'several') return ladder.filter((item) => ids.has(item.id));
+  if (mode === 'one') return ladder.filter((item) => ids.has(item.id)).slice(0, 1);
+  if (mode === 'topic') return ladder.filter((item) => item.kind === 'topic');
+  if (mode === 'task') return ladder.filter((item) => item.kind === 'task');
+  if (mode === 'mini') return ladder.filter((item) => item.kind === 'mini');
+  return ladder.slice();
+}
+
+module.exports = {
+  INPUTS,
+  LADDER,
+  FOCUS_MODES,
+  DIVERSITY,
+  defaultSettings,
+  defaultState,
+  sanitizeSettings,
+  normalizeState,
+  focusedLadder,
+  newId,
+  clipText,
+  clone,
+};

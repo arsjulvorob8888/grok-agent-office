@@ -1,0 +1,370 @@
+// Внешний мозг: пакет работы и приём готового цикла. Сеть модели отсюда не вызывается.
+
+const { focusedLadder, newId, clipText } = require('./defaults');
+const { isNearDuplicate } = require('./novelty');
+const { isPublicHttp } = require('./feeds');
+const { collectInput, diversityLabel } = require('./pipeline');
+
+const DECISION_LABEL = {
+  ready: 'Оставить',
+  puzzle: 'Пазл',
+  later: 'Отложить',
+  rework: 'Переделать',
+  archive: 'Отказ',
+};
+
+const FOLDER_LABEL = {
+  puzzle: 'Пазлы',
+  later: 'Отложенные',
+  rework: 'Переделать',
+};
+
+const SCORE_KEYS = ['novelty', 'usefulness', 'feasibility', 'fit', 'firstStep'];
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function norm(value) {
+  return String(value || '').toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
+}
+
+function asArray(body, key) {
+  if (body[key] === undefined) return [];
+  if (!Array.isArray(body[key])) {
+    throw new HttpError(400, `Поле ${key} должно быть массивом.`);
+  }
+  return body[key];
+}
+
+function scoresOf(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  const scores = {};
+  for (const key of SCORE_KEYS) {
+    if (source[key] === undefined || source[key] === null || source[key] === '') {
+      scores[key] = null;
+      continue;
+    }
+    const number = Number(source[key]);
+    if (!Number.isFinite(number)) {
+      throw new HttpError(400, `Оценка ${key} должна быть числом от 1 до 5.`);
+    }
+    scores[key] = Math.max(1, Math.min(5, Math.round(number)));
+  }
+  return scores;
+}
+
+function verdictOf(value) {
+  const text = String(value || '').toLowerCase();
+  if (text === 'pass' || text === 'ok') return 'pass';
+  if (text === 'rework') return 'rework';
+  if (text === 'slag' || text === 'reject') return 'slag';
+  return '';
+}
+
+function allowedSet(urls) {
+  return new Set((urls || []).filter((url) => isPublicHttp(url)));
+}
+
+function cleanLinks(links, allowed, warnings, title) {
+  const out = [];
+  for (const link of Array.isArray(links) ? links : []) {
+    const url = link && typeof link.url === 'string' ? link.url.trim() : '';
+    if (!url) continue;
+    if (!allowed.has(url)) {
+      warnings.push(`Ссылка у «${title}» отброшена: её не было во входных материалах.`);
+      continue;
+    }
+    if (out.some((item) => item.url === url)) continue;
+    out.push({ title: clipText(link.title || url, 160), url });
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
+async function buildPackage({ store, fetchImpl }) {
+  const state = store.read();
+  const settings = state.settings;
+  const inputs = [];
+  const urls = [];
+  for (const input of settings.inputs) {
+    if (!input.enabled) continue;
+    const errors = [];
+    const raw = await collectInput(input, state, fetchImpl, async (event) => {
+      if (event && event.message && /не открылся|пропущен/.test(event.message)) errors.push(event.message);
+    });
+    const items = raw.slice(0, 12).map((item) => ({
+      title: clipText(item.title, 180),
+      url: item.url || '',
+      summary: clipText(item.summary, 400),
+      source: item.source || input.title,
+    }));
+    for (const item of items) if (item.url) urls.push(item.url);
+    inputs.push({
+      id: input.id,
+      title: input.title,
+      caption: input.caption,
+      items,
+      errors,
+    });
+  }
+
+  const loopBack = (state.ideas || []).filter((idea) => ['puzzle', 'later', 'rework'].includes(idea.status)).slice(-12).map((idea) => {
+    const links = Array.isArray(idea.links) ? idea.links.filter((link) => link && isPublicHttp(link.url)) : [];
+    for (const link of links) urls.push(link.url);
+    return {
+      id: idea.id,
+      folder: idea.status,
+      folderLabel: FOLDER_LABEL[idea.status],
+      title: idea.title,
+      essence: idea.essence || '',
+      comment: idea.comment || '',
+      links,
+    };
+  });
+
+  const taste = (state.ideas || []).filter((idea) => DECISION_LABEL[idea.status] && idea.status !== 'slag').slice(-12).map((idea) => ({
+    decision: idea.decision || DECISION_LABEL[idea.status],
+    status: idea.status,
+    title: idea.title,
+    comment: idea.comment || '',
+  }));
+  const tasteText = taste.length
+    ? taste.map((row) => `${row.decision}: «${row.title}». ${row.comment}`.trim()).join('\n')
+    : 'Хозяин ещё не оставлял решений.';
+  const knownTitles = [...new Set((state.ideas || []).map((idea) => idea.title).filter(Boolean))].slice(-300);
+  const focused = focusedLadder(settings);
+  const cycleId = newId();
+  const uniqueUrls = [...new Set(urls)].slice(0, 200);
+  await store.update((draft) => {
+    draft.meta.brain = { cycleId, at: new Date().toISOString(), urls: uniqueUrls };
+  });
+  return {
+    ok: true,
+    mode: 'external',
+    cycleId,
+    createdAt: new Date().toISOString(),
+    diversity: settings.diversity,
+    diversityLabel: diversityLabel(settings.diversity),
+    focus: settings.focus,
+    ladder: settings.ladder,
+    focused,
+    inputs,
+    loopBack,
+    taste,
+    tasteText,
+    knownTitles,
+  };
+}
+
+async function applyResult({ store, body, emit, delayMs = 0 }) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw new HttpError(400, 'Нужен JSON-объект цикла.');
+  }
+  const keys = ['grains', 'crossings', 'verdicts', 'editor', 'pitches'];
+  if (!keys.some((key) => body[key] !== undefined)) {
+    throw new HttpError(400, 'Нужны массивы grains, crossings, verdicts, editor и pitches.');
+  }
+  const grains = asArray(body, 'grains').slice(0, 40);
+  const crossings = asArray(body, 'crossings').slice(0, 20);
+  const verdicts = asArray(body, 'verdicts').slice(0, 20);
+  const editor = asArray(body, 'editor').slice(0, 20);
+  const pitches = asArray(body, 'pitches').slice(0, 20);
+
+  const state = store.read();
+  const brain = state.meta && state.meta.brain;
+  if (!brain || !brain.cycleId) {
+    throw new HttpError(409, 'Нет открытого пакета. Сначала GET /api/brain/next.');
+  }
+  if (body.cycleId && body.cycleId !== brain.cycleId) {
+    throw new HttpError(409, 'Пакет устарел. Запросите /api/brain/next снова.');
+  }
+  const allowed = allowedSet(brain.urls);
+  const warnings = [];
+  const ladderIds = new Set((state.settings.ladder || []).map((item) => item.id));
+  const inputIds = new Set((state.settings.inputs || []).map((item) => item.id));
+  const now = new Date().toISOString();
+  const created = [];
+  const rejected = new Set();
+
+  for (const row of verdicts) {
+    if (!row || typeof row !== 'object' || !row.title) {
+      warnings.push('Вердикт без названия пропущен.');
+      continue;
+    }
+    const verdict = verdictOf(row.verdict);
+    if (!verdict) {
+      warnings.push(`Неизвестный вердикт у «${clipText(row.title, 80)}».`);
+      continue;
+    }
+    const reason = clipText(row.reason, 2000);
+    if ((verdict === 'slag' || verdict === 'rework') && reason.length < 20) {
+      warnings.push(`«${clipText(row.title, 80)}» не записан: у отказа и переделки нужна полная причина.`);
+      continue;
+    }
+    if (verdict === 'pass') continue;
+    const title = clipText(row.title, 140);
+    rejected.add(norm(title));
+    const idea = blankIdea({
+      title,
+      essence: clipText(row.spark || row.essence || '', 800),
+      reason,
+      scores: scoresOf(row.scores),
+      status: verdict === 'rework' ? 'rework' : 'slag',
+      ladderId: ladderIds.has(row.ladderId) ? row.ladderId : '',
+      links: cleanLinks(row.links, allowed, warnings, title),
+      now,
+    });
+    if (isNearDuplicate(idea, state.ideas.concat(created))) {
+      warnings.push(`Повтор не записан: «${title}».`);
+      continue;
+    }
+    created.push(idea);
+  }
+
+  let queued = 0;
+  for (const row of pitches) {
+    if (!row || typeof row !== 'object') continue;
+    const title = clipText(row.title, 140);
+    const essence = clipText(row.essence, 800);
+    if (!title || !essence) {
+      warnings.push('Питч без названия или сути пропущен.');
+      continue;
+    }
+    if (rejected.has(norm(title))) {
+      warnings.push(`«${title}» не попал в очередь: отсев его отклонил.`);
+      continue;
+    }
+    const idea = blankIdea({
+      title,
+      essence,
+      task: clipText(row.task, 200),
+      analysis: clipText(row.analysis, 800),
+      pros: clipText(row.pros, 400),
+      cons: clipText(row.cons, 400),
+      projects: clipText(row.projects, 400),
+      firstStep: clipText(row.firstStep, 400),
+      links: cleanLinks(row.links, allowed, warnings, title),
+      ladderId: ladderIds.has(row.ladderId) ? row.ladderId : '',
+      inputs: (Array.isArray(row.inputs) ? row.inputs : []).filter((id) => inputIds.has(id)).slice(0, 5),
+      status: 'queue',
+      now,
+    });
+    const edited = editor.find((item) => item && norm(item.title) === norm(title));
+    if (edited) {
+      idea.editorBefore = clipText(edited.before, 400);
+      idea.editorAfter = clipText(edited.after, 400);
+    }
+    if (isNearDuplicate(idea, state.ideas.concat(created))) {
+      warnings.push(`Повтор не записан: «${title}».`);
+      continue;
+    }
+    created.push(idea);
+    queued += 1;
+  }
+
+  await store.update((draft) => {
+    draft.ideas.push(...created);
+    if (draft.ideas.length > 500) draft.ideas.splice(0, draft.ideas.length - 500);
+    draft.meta.ticks += 1;
+    draft.meta.lastAt = now;
+    draft.meta.lastError = null;
+    draft.meta.running = false;
+    delete draft.meta.brain;
+  });
+
+  const events = replayEvents({ grains, crossings, editor, created, warnings });
+  for (const event of events) {
+    await emit(event);
+    if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
+  }
+  return {
+    ok: true,
+    queued,
+    slag: created.filter((idea) => idea.status === 'slag').length,
+    rework: created.filter((idea) => idea.status === 'rework').length,
+    dropped: warnings.filter((line) => line.startsWith('Повтор')).length,
+    warnings,
+  };
+}
+
+function blankIdea(fields) {
+  return {
+    id: newId(),
+    status: fields.status,
+    title: fields.title,
+    essence: fields.essence || '',
+    task: fields.task || '',
+    analysis: fields.analysis || '',
+    pros: fields.pros || '',
+    cons: fields.cons || '',
+    projects: fields.projects || '',
+    firstStep: fields.firstStep || '',
+    links: fields.links || [],
+    scores: fields.scores || null,
+    reason: fields.reason || '',
+    comment: '',
+    decision: '',
+    ladderId: fields.ladderId || '',
+    inputs: fields.inputs || [],
+    createdAt: fields.now,
+    updatedAt: fields.now,
+  };
+}
+
+function replayEvents({ grains, crossings, editor, created, warnings }) {
+  const events = [{ type: 'cycle', message: 'Цикл внешнего мозга начат.' }];
+  const byInput = new Map();
+  for (const grain of grains) {
+    if (!grain || !grain.title) continue;
+    const key = clipText(grain.inputId, 40) || 'networks';
+    if (!byInput.has(key)) byInput.set(key, []);
+    byInput.get(key).push(clipText(grain.title, 80));
+  }
+  for (const [inputId, titles] of byInput) {
+    events.push({ type: 'grain', message: `${inputId}: зёрен ${titles.length}. ${titles.join('; ')}` });
+  }
+  for (const row of crossings) {
+    if (!row || !row.title) continue;
+    const parents = Array.isArray(row.parents) ? row.parents.map((item) => clipText(item, 80)).filter(Boolean).slice(0, 6) : [];
+    events.push({
+      type: 'cross',
+      message: parents.length
+        ? `Скрещивание «${clipText(row.title, 80)}» из: ${parents.join(', ')}.`
+        : `Скрещивание «${clipText(row.title, 80)}».`,
+    });
+  }
+  for (const idea of created) {
+    if (idea.status === 'slag') {
+      events.push({ type: 'judge', message: `Шлак: «${idea.title}». ${idea.reason}` });
+    } else if (idea.status === 'rework') {
+      events.push({ type: 'judge', message: `Переделать: «${idea.title}». ${idea.reason}` });
+    }
+  }
+  for (const row of editor) {
+    if (!row || !row.title) continue;
+    events.push({
+      type: 'editor',
+      message: `Редактор «${clipText(row.title, 80)}»: было «${clipText(row.before, 140)}», стало «${clipText(row.after, 140)}».`,
+    });
+  }
+  for (const line of warnings.filter((item) => item.startsWith('Повтор'))) {
+    events.push({ type: 'novelty', message: line });
+  }
+  for (const idea of created) {
+    if (idea.status === 'queue') events.push({ type: 'queue', message: `В очередь: «${idea.title}».` });
+  }
+  const queued = created.filter((idea) => idea.status === 'queue').length;
+  events.push({ type: 'done', message: `Цикл закончен. В очередь: ${queued}.` });
+  return events;
+}
+
+module.exports = {
+  DECISION_LABEL,
+  HttpError,
+  buildPackage,
+  applyResult,
+};

@@ -1,21 +1,19 @@
-// Очередь и журнал. С DATABASE_URL — Postgres (таблицы создаются сами).
-// Без него — память процесса. Диск бесплатного Render при рестарте пустой.
+// Состояние целиком: Postgres, если задан DATABASE_URL, иначе JSON-файл.
+// Диск бесплатного Render стирается при перезапуске и засыпании.
 
-const MEMORY_NOTE =
-  'Хранилище в памяти процесса. Диск бесплатного Render стирается при перезапуске, засыпании и новом деплое — без DATABASE_URL очередь и журнал пропадут.';
+const fs = require('fs');
+const path = require('path');
+const { defaultState, normalizeState, clone } = require('./defaults');
 
-const POSTGRES_NOTE =
-  'Очередь и журнал пишутся в Postgres. Пустые пульсы остаются только в памяти, чтобы база могла засыпать.';
-
-const LOG_LIMIT = 200;
+const FILE_NOTE = 'Хранилище — JSON-файл на диске процесса. Диск бесплатного Render стирается при перезапуске, засыпании и новом деплое: без DATABASE_URL очередь и настройки пропадут.';
 
 function publicError(err) {
   const raw = err && err.message ? String(err.message) : 'неизвестная ошибка';
-  return raw.replace(/postgres(?:ql)?:\/\/\S+/gi, 'postgres://***').slice(0, 300);
-}
-
-function newId() {
-  return `g_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  return raw
+    .replace(/postgres(?:ql)?:\/\/\S+/gi, 'postgres://***')
+    .replace(/Bearer\s+\S+/gi, 'Bearer ***')
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, '***')
+    .slice(0, 300);
 }
 
 function sslModeOf(connectionString) {
@@ -27,8 +25,6 @@ function sslModeOf(connectionString) {
   }
 }
 
-// Как в Кремле: sslmode убираем из строки и задаём ssl сами, чтобы Neon
-// с sslmode=require шифровал канал и не требовал проверки сертификата.
 function connectionConfig(connectionString) {
   const mode = sslModeOf(connectionString);
   let stripped = connectionString;
@@ -37,7 +33,7 @@ function connectionConfig(connectionString) {
     url.searchParams.delete('sslmode');
     url.searchParams.delete('uselibpqcompat');
     stripped = url.toString();
-  } catch (_) { /* исходную строку в лог не пишем */ }
+  } catch (_) { /* строку подключения в лог не пишем */ }
   const cfg = {
     connectionString: stripped,
     max: 2,
@@ -51,182 +47,94 @@ function connectionConfig(connectionString) {
   return cfg;
 }
 
-function createMemoryStore(note) {
-  const ideas = [];
-  const logs = [];
+function wrap(state, mode, note, persist, close) {
+  let current = state;
+  let chain = Promise.resolve();
   return {
-    mode: 'memory',
+    mode,
     note,
-    ideas,
-    logs,
-    async addIdea(text) {
-      const now = new Date().toISOString();
-      const item = {
-        id: newId(),
-        text,
-        stage: 'intake',
-        createdAt: now,
-        updatedAt: now,
-      };
-      ideas.push(item);
-      return item;
+    read() {
+      return clone(current);
     },
-    nextActionable() {
-      return ideas
-        .filter((item) => item.stage !== 'ready')
-        .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))[0] || null;
+    update(mutator) {
+      const run = chain.then(async () => {
+        const next = clone(current);
+        await mutator(next);
+        current = next;
+        await persist(current);
+        return clone(current);
+      });
+      chain = run.then(() => {}, () => {});
+      return run;
     },
-    async updateStage(id, stage) {
-      const item = ideas.find((row) => row.id === id);
-      if (!item) throw new Error('Идея не найдена.');
-      item.stage = stage;
-      item.updatedAt = new Date().toISOString();
-      return item;
-    },
-    async addLog(message, options = {}) {
-      const entry = { at: new Date().toISOString(), message: String(message) };
-      logs.push(entry);
-      if (logs.length > LOG_LIMIT) logs.splice(0, logs.length - LOG_LIMIT);
-      return entry;
-    },
-    listIdeas() {
-      return ideas.slice();
-    },
-    listLog() {
-      return logs.slice();
-    },
-    async close() {},
+    close: close || (async () => {}),
   };
+}
+
+async function writeJson(file, state) {
+  await fs.promises.mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  await fs.promises.writeFile(tmp, JSON.stringify(state), 'utf8');
+  await fs.promises.rename(tmp, file);
+}
+
+async function openFile(file, note) {
+  let state = defaultState();
+  let usedNote = note || FILE_NOTE;
+  try {
+    const raw = await fs.promises.readFile(file, 'utf8');
+    state = normalizeState(JSON.parse(raw));
+  } catch (err) {
+    if (err.code !== 'ENOENT') {
+      usedNote = `Файл состояния не прочитан, начат новый. ${FILE_NOTE}`;
+      state = defaultState();
+    }
+  }
+  return wrap(state, 'file', usedNote, (next) => writeJson(file, next));
+}
+
+async function openPostgres(pool, hydrated, note) {
+  const store = wrap(hydrated, 'postgres', note, async (next) => {
+    await pool.query(
+      `INSERT INTO gornilo_doc (id, body, updated_at)
+       VALUES ('state', $1::jsonb, now())
+       ON CONFLICT (id) DO UPDATE SET body = EXCLUDED.body, updated_at = now()`,
+      [JSON.stringify(next)],
+    );
+  }, async () => {
+    await pool.end();
+  });
+  return store;
 }
 
 async function ensureSchema(pool) {
   await pool.query(`
-    CREATE TABLE IF NOT EXISTS gornilo_ideas (
+    CREATE TABLE IF NOT EXISTS gornilo_doc (
       id text PRIMARY KEY,
-      idea_text text NOT NULL,
-      stage text NOT NULL,
-      created_at timestamptz NOT NULL,
+      body jsonb NOT NULL,
       updated_at timestamptz NOT NULL
     )
   `);
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS gornilo_log (
-      id bigserial PRIMARY KEY,
-      at timestamptz NOT NULL,
-      message text NOT NULL
-    )
-  `);
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS gornilo_ideas_created
-      ON gornilo_ideas (created_at)
-  `);
 }
 
-function mapIdea(row) {
-  return {
-    id: row.id,
-    text: row.idea_text,
-    stage: row.stage,
-    createdAt: new Date(row.created_at).toISOString(),
-    updatedAt: new Date(row.updated_at).toISOString(),
-  };
-}
-
-function createPostgresStore(pool, hydrated) {
-  const memory = createMemoryStore(POSTGRES_NOTE);
-  memory.mode = 'postgres';
-  memory.ideas.push(...hydrated.ideas);
-  memory.logs.push(...hydrated.logs);
-
-  memory.addIdea = async (text) => {
-    const now = new Date().toISOString();
-    const id = newId();
-    await pool.query(
-      `INSERT INTO gornilo_ideas (id, idea_text, stage, created_at, updated_at)
-       VALUES ($1, $2, 'intake', $3, $3)`,
-      [id, text, now],
-    );
-    const item = {
-      id,
-      text,
-      stage: 'intake',
-      createdAt: now,
-      updatedAt: now,
-    };
-    memory.ideas.push(item);
-    return item;
-  };
-
-  memory.updateStage = async (id, stage) => {
-    const item = memory.ideas.find((row) => row.id === id);
-    if (!item) throw new Error('Идея не найдена.');
-    const updatedAt = new Date().toISOString();
-    const result = await pool.query(
-      `UPDATE gornilo_ideas SET stage = $2, updated_at = $3 WHERE id = $1`,
-      [id, stage, updatedAt],
-    );
-    if (result.rowCount !== 1) throw new Error('Идея не обновилась в базе.');
-    item.stage = stage;
-    item.updatedAt = updatedAt;
-    return item;
-  };
-
-  memory.addLog = async (message, options = {}) => {
-    const entry = { at: new Date().toISOString(), message: String(message) };
-    memory.logs.push(entry);
-    if (memory.logs.length > LOG_LIMIT) memory.logs.splice(0, memory.logs.length - LOG_LIMIT);
-    if (options.persist !== false) {
-      await pool.query(
-        `INSERT INTO gornilo_log (at, message) VALUES ($1, $2)`,
-        [entry.at, entry.message],
-      );
-    }
-    return entry;
-  };
-
-  memory.close = async () => {
-    await pool.end();
-  };
-
-  return memory;
-}
-
-async function loadPostgres(pool) {
-  const ideas = await pool.query(
-    `SELECT id, idea_text, stage, created_at, updated_at
-       FROM gornilo_ideas
-      ORDER BY created_at ASC, id ASC`,
-  );
-  const logs = await pool.query(
-    `SELECT at, message
-       FROM gornilo_log
-      ORDER BY id DESC
-      LIMIT $1`,
-    [LOG_LIMIT],
-  );
-  return {
-    ideas: ideas.rows.map(mapIdea),
-    logs: logs.rows.map((row) => ({
-      at: new Date(row.at).toISOString(),
-      message: row.message,
-    })).reverse(),
-  };
+function defaultDataFile() {
+  if (process.env.GORNILO_DATA_FILE && process.env.GORNILO_DATA_FILE.trim()) {
+    return process.env.GORNILO_DATA_FILE.trim();
+  }
+  return path.join(__dirname, '..', 'data', 'state.json');
 }
 
 async function openStore(options = {}) {
-  const raw = options.databaseUrl !== undefined
-    ? options.databaseUrl
-    : process.env.DATABASE_URL;
+  const raw = options.databaseUrl !== undefined ? options.databaseUrl : process.env.DATABASE_URL;
   const databaseUrl = typeof raw === 'string' ? raw.trim() : '';
-  if (!databaseUrl) return createMemoryStore(MEMORY_NOTE);
+  const file = options.dataFile || defaultDataFile();
+  if (!databaseUrl) return openFile(file);
 
   let pg;
   try {
     pg = require('pg');
   } catch (_) {
-    return createMemoryStore(
-      'DATABASE_URL задан, но модуль pg не установлен. Очередь держится в памяти. Поставьте зависимости: npm install в каталоге gornilo.',
-    );
+    return openFile(file, `DATABASE_URL задан, но модуль pg не установлен. ${FILE_NOTE}`);
   }
 
   const pool = new pg.Pool(connectionConfig(databaseUrl));
@@ -236,21 +144,28 @@ async function openStore(options = {}) {
   try {
     await pool.query('SELECT 1');
     await ensureSchema(pool);
-    const hydrated = await loadPostgres(pool);
-    console.log(`Хранилище: Postgres, идей ${hydrated.ideas.length}, записей журнала ${hydrated.logs.length}.`);
-    return createPostgresStore(pool, hydrated);
+    const found = await pool.query(`SELECT body FROM gornilo_doc WHERE id = 'state'`);
+    const hydrated = found.rows.length ? normalizeState(found.rows[0].body) : defaultState();
+    if (!found.rows.length) {
+      await pool.query(
+        `INSERT INTO gornilo_doc (id, body, updated_at) VALUES ('state', $1::jsonb, now())`,
+        [JSON.stringify(hydrated)],
+      );
+    }
+    console.log('Хранилище: Postgres.');
+    return openPostgres(pool, hydrated, 'Очередь, лестница и журнал лежат в Postgres.');
   } catch (err) {
     await pool.end().catch(() => {});
-    const note = `DATABASE_URL задан, но база не ответила. Очередь в памяти до следующего запуска. ${publicError(err)}`;
+    const note = `DATABASE_URL задан, но база не ответила. Пишу в JSON-файл. ${publicError(err)} ${FILE_NOTE}`;
     console.error(note);
-    return createMemoryStore(note);
+    return openFile(file, note);
   }
 }
 
 module.exports = {
-  MEMORY_NOTE,
-  POSTGRES_NOTE,
+  FILE_NOTE,
   openStore,
   publicError,
   connectionConfig,
+  defaultDataFile,
 };

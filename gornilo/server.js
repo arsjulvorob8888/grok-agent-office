@@ -1,23 +1,25 @@
-// Горнило: маленький веб-сервис конвейера идей.
-// Слушает 0.0.0.0:$PORT. Ключи моделей — только из окружения, их отсутствие не роняет процесс.
+// Горнило. Слушает 0.0.0.0:$PORT.
+// Без LLM_API_KEY цикл делает внешний мозг через /api/brain/*. Ключ на сервере не обязателен.
 
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const { STAGES, presentIdea, clip } = require('./lib/stages');
-const { createProviders } = require('./lib/providers');
+const crypto = require('crypto');
 const { openStore, publicError } = require('./lib/store');
-const { tick } = require('./lib/conveyor');
+const { sanitizeSettings, newId, clipText } = require('./lib/defaults');
+const { presentState } = require('./lib/view');
+const { createLlm, llmStatus, maxCalls } = require('./lib/llm');
+const { runCycle } = require('./lib/pipeline');
+const { buildPackage, applyResult, DECISION_LABEL, HttpError } = require('./lib/brain');
 
 const DEFAULT_PORT = 8787;
-const TICK_MS_DEFAULT = 60_000;
-const BODY_LIMIT = 32 * 1024;
-const TEXT_LIMIT = 8000;
+const CYCLE_MS_DEFAULT = 45 * 60 * 1000;
+const BODY_LIMIT = 256 * 1024;
 
-function tickIntervalMs() {
-  const raw = Number(process.env.GORNILO_TICK_MS);
-  if (Number.isFinite(raw) && raw >= 1000) return raw;
-  return TICK_MS_DEFAULT;
+function cycleIntervalMs(env = process.env) {
+  const raw = Number(env.GORNILO_CYCLE_MS);
+  if (Number.isFinite(raw) && raw >= 60_000) return raw;
+  return CYCLE_MS_DEFAULT;
 }
 
 function sendJson(res, status, body) {
@@ -30,13 +32,13 @@ function sendJson(res, status, body) {
   res.end(raw);
 }
 
-function sendHtml(res, html) {
-  res.writeHead(200, {
-    'Content-Type': 'text/html; charset=utf-8',
-    'Content-Length': html.length,
+function sendBytes(res, status, body, type) {
+  res.writeHead(status, {
+    'Content-Type': type,
+    'Content-Length': body.length,
     'Cache-Control': 'no-cache',
   });
-  res.end(html);
+  res.end(body);
 }
 
 function readBody(req) {
@@ -46,8 +48,7 @@ function readBody(req) {
     req.on('data', (chunk) => {
       size += chunk.length;
       if (size > BODY_LIMIT) {
-        const error = new Error('Слишком большое тело запроса.');
-        error.status = 413;
+        const error = new HttpError(413, 'Слишком большое тело запроса.');
         reject(error);
         req.destroy();
       } else {
@@ -59,92 +60,111 @@ function readBody(req) {
   });
 }
 
-function groupByStage(ideas) {
-  const stages = {};
-  for (const stage of STAGES) stages[stage] = [];
-  for (const item of ideas) {
-    const view = presentIdea(item);
-    if (!stages[item.stage]) stages[item.stage] = [];
-    stages[item.stage].push(view);
-  }
-  return stages;
+function sameSecret(left, right) {
+  const a = Buffer.from(String(left));
+  const b = Buffer.from(String(right));
+  if (a.length !== b.length || a.length === 0) return false;
+  return crypto.timingSafeEqual(a, b);
 }
 
-function createApp(options = {}) {
+function presented(store, llm, everyMs) {
+  const state = store.read();
+  const last = state.meta.lastAt ? Date.parse(state.meta.lastAt) : Date.now();
+  return presentState(state, {
+    storage: store.mode,
+    note: store.note,
+    llm,
+    everyMs,
+    nextAt: new Date(last + everyMs).toISOString(),
+  });
+}
+
+async function createApp(options = {}) {
   const startedAt = new Date().toISOString();
   const startedMs = Date.now();
-  const providers = options.providers || createProviders();
-  const indexHtml = options.indexHtml || fs.readFileSync(path.join(__dirname, 'public', 'index.html'));
-  const tickMs = options.tickMs || tickIntervalMs();
-  let ticks = 0;
-  let lastTick = null;
+  const env = options.env || process.env;
+  const store = options.store || await openStore({
+    databaseUrl: options.databaseUrl,
+    dataFile: options.dataFile,
+  });
+  const llm = options.llm || createLlm(env);
+  const everyMs = options.cycleMs || cycleIntervalMs(env);
+  const calls = options.maxCalls || maxCalls(env);
+  const replayDelay = options.replayDelay !== undefined ? options.replayDelay : 180;
+  const token = options.token !== undefined ? options.token : (env.GORNILO_TOKEN || '');
+  const root = path.join(__dirname, 'public');
+  const indexHtml = options.indexHtml || fs.readFileSync(path.join(root, 'index.html'));
+  const theoryHtml = fs.existsSync(path.join(root, 'theory.html'))
+    ? fs.readFileSync(path.join(root, 'theory.html'))
+    : indexHtml;
+  const liveJs = fs.readFileSync(path.join(root, 'live.js'));
+  const clients = new Set();
+  let busy = false;
+  let authFails = 0;
+  let authLockedUntil = 0;
   let timer = null;
-  let ticking = false;
-  let store;
 
-  const runtime = {
-    async tick() {
-      if (ticking) return { kind: 'busy' };
-      ticking = true;
-      ticks += 1;
-      lastTick = new Date().toISOString();
-      try {
-        return await tick(store, providers);
-      } catch (err) {
-        const message = `Такт сорвался: ${publicError(err)}`;
-        console.error(message);
-        try {
-          await store.addLog(message, { persist: true });
-        } catch (_) { /* журнал тоже недоступен — процесс жив */ }
-        return { kind: 'error' };
-      } finally {
-        ticking = false;
-      }
-    },
-    startLoop() {
-      if (timer) return;
-      timer = setInterval(() => {
-        runtime.tick().catch((err) => {
-          console.error(`Такт не пойман: ${publicError(err)}`);
-        });
-      }, tickMs);
-      if (typeof timer.unref === 'function') timer.unref();
-    },
-    stopLoop() {
-      if (timer) clearInterval(timer);
-      timer = null;
-    },
-  };
-
-  async function health() {
-    const ideas = store.listIdeas();
-    return {
-      ok: true,
-      uptime: Math.floor((Date.now() - startedMs) / 1000),
-      startedAt,
-      lastTick,
-      ticks,
-      queue: ideas.filter((item) => item.stage !== 'ready').length,
+  async function emit(event) {
+    const full = {
+      type: event.type || 'note',
+      message: String(event.message || ''),
+      at: new Date().toISOString(),
+      detail: event.detail || null,
     };
+    console.log(full.message);
+    await store.update((draft) => {
+      draft.events.push(full);
+      if (draft.events.length > 200) draft.events.splice(0, draft.events.length - 200);
+    });
+    const payload = `event: pipeline\ndata: ${JSON.stringify(full)}\n\n`;
+    for (const res of clients) {
+      try { res.write(payload); } catch (_) { /* клиент уже ушёл */ }
+    }
+    return full;
   }
 
-  async function state() {
-    const ideas = store.listIdeas();
-    const stages = groupByStage(ideas);
-    return {
-      ok: true,
-      storage: store.mode,
-      note: store.note,
-      startedAt,
-      lastTick,
-      ticks,
-      tickMs,
-      queue: (stages.intake || [])
-        .concat(stages['sub-ideas'] || [], stages.synthesis || [], stages.filter || []),
-      stages,
-      log: store.listLog(),
-      providers: providers.describe(),
-    };
+  async function exclusive(work) {
+    if (busy) throw new HttpError(409, 'Цикл уже идёт.');
+    busy = true;
+    try {
+      await store.update((draft) => { draft.meta.running = true; });
+      return await work();
+    } finally {
+      busy = false;
+      await store.update((draft) => { draft.meta.running = false; }).catch(() => {});
+    }
+  }
+
+  function authorize(req) {
+    if (!token) throw new HttpError(503, 'GORNILO_TOKEN не задан на сервере.');
+    if (Date.now() < authLockedUntil) throw new HttpError(429, 'Слишком много неверных ключей. Подождите минуту.');
+    const header = req.headers.authorization || '';
+    const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    const alt = req.headers['x-gornilo-token'];
+    const got = bearer || (Array.isArray(alt) ? alt[0] : alt) || '';
+    if (!sameSecret(got, token)) {
+      authFails += 1;
+      if (authFails >= 8) {
+        authLockedUntil = Date.now() + 60_000;
+        authFails = 0;
+      }
+      throw new HttpError(401, 'Неверный ключ хозяина.');
+    }
+    authFails = 0;
+  }
+
+  async function runInternal() {
+    if (!llm.configured) {
+      await emit({ type: 'llm', message: 'Нет ключа нейросети. Цикл делает внешний мозг: GET /api/brain/next.' });
+      return { ok: true, missingKey: true, message: 'нет ключа нейросети' };
+    }
+    return exclusive(() => runCycle({
+      store,
+      llm,
+      emit,
+      fetchImpl: options.fetchImpl,
+      maxCalls: calls,
+    }));
   }
 
   const server = http.createServer(async (req, res) => {
@@ -152,94 +172,216 @@ function createApp(options = {}) {
     const pathname = url.pathname;
     try {
       if (req.method === 'GET' && pathname === '/') {
-        sendHtml(res, indexHtml);
+        sendBytes(res, 200, indexHtml, 'text/html; charset=utf-8');
+        return;
+      }
+      if (req.method === 'GET' && pathname === '/theory') {
+        sendBytes(res, 200, theoryHtml, 'text/html; charset=utf-8');
+        return;
+      }
+      if (req.method === 'GET' && pathname === '/live.js') {
+        sendBytes(res, 200, liveJs, 'application/javascript; charset=utf-8');
         return;
       }
       if (req.method === 'GET' && pathname === '/health') {
-        sendJson(res, 200, await health());
+        const view = presented(store, llm, everyMs);
+        sendJson(res, 200, {
+          ok: true,
+          uptime: Math.floor((Date.now() - startedMs) / 1000),
+          startedAt,
+          lastTick: view.cycle.lastAt,
+          ticks: view.cycle.ticks,
+          queue: view.queue.length,
+        });
         return;
       }
       if (req.method === 'GET' && pathname === '/api/state') {
-        sendJson(res, 200, await state());
+        sendJson(res, 200, presented(store, llm, everyMs));
         return;
       }
-      if (req.method === 'POST' && pathname === '/api/seed') {
-        const raw = await readBody(req);
-        let body;
-        try {
-          body = raw ? JSON.parse(raw) : null;
-        } catch (_) {
-          sendJson(res, 400, { ok: false, error: 'Нужен JSON с полем text.' });
-          return;
+      if (req.method === 'GET' && pathname === '/api/settings') {
+        sendJson(res, 200, { ok: true, settings: store.read().settings });
+        return;
+      }
+      if (req.method === 'GET' && pathname === '/api/events') {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+        });
+        res.write(': stream\n\n');
+        clients.add(res);
+        const ping = setInterval(() => {
+          try { res.write(': ping\n\n'); } catch (_) { clearInterval(ping); }
+        }, 20000);
+        req.on('close', () => {
+          clearInterval(ping);
+          clients.delete(res);
+        });
+        return;
+      }
+      if (req.method === 'POST' && pathname === '/api/auth/check') {
+        const parsed = await readJson(req);
+        if (!token) throw new HttpError(503, 'GORNILO_TOKEN не задан на сервере.');
+        if (Date.now() < authLockedUntil) throw new HttpError(429, 'Слишком много неверных ключей. Подождите минуту.');
+        if (!sameSecret(parsed.token || '', token)) {
+          authFails += 1;
+          if (authFails >= 8) {
+            authLockedUntil = Date.now() + 60_000;
+            authFails = 0;
+          }
+          throw new HttpError(401, 'Неверный ключ хозяина.');
         }
-        const text = body && typeof body.text === 'string' ? body.text.trim() : '';
-        if (!text) {
-          sendJson(res, 400, { ok: false, error: 'Нужен непустой текст идеи.' });
-          return;
-        }
-        if (text.length > TEXT_LIMIT) {
-          sendJson(res, 400, { ok: false, error: 'Текст длиннее 8000 знаков.' });
-          return;
-        }
-        const item = await store.addIdea(text);
-        try {
-          await store.addLog(`В очередь положена идея «${clip(text)}». Этап: приём.`, { persist: true });
-        } catch (err) {
-          console.error(`Журнал не записал приём: ${publicError(err)}`);
-        }
-        sendJson(res, 201, { ok: true, item: presentIdea(item) });
+        authFails = 0;
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      if (req.method === 'PUT' && pathname === '/api/settings') {
+        authorize(req);
+        const parsed = await readJson(req);
+        const settings = sanitizeSettings(parsed.settings || parsed, store.read().settings);
+        await store.update((draft) => { draft.settings = settings; });
+        sendJson(res, 200, { ok: true, settings });
+        return;
+      }
+      if (req.method === 'POST' && pathname === '/api/notes') {
+        authorize(req);
+        const parsed = await readJson(req);
+        const text = clipText(parsed.text, 4000);
+        if (!text) throw new HttpError(400, 'Нужен непустой текст заметки.');
+        const note = { id: newId(), text, at: new Date().toISOString() };
+        await store.update((draft) => {
+          draft.notes.push(note);
+          if (draft.notes.length > 100) draft.notes.splice(0, draft.notes.length - 100);
+        });
+        sendJson(res, 201, { ok: true, note });
+        return;
+      }
+      if (req.method === 'DELETE' && pathname.startsWith('/api/notes/')) {
+        authorize(req);
+        const id = decodeURIComponent(pathname.slice('/api/notes/'.length));
+        let removed = false;
+        await store.update((draft) => {
+          const before = draft.notes.length;
+          draft.notes = draft.notes.filter((note) => note.id !== id);
+          removed = draft.notes.length !== before;
+        });
+        if (!removed) throw new HttpError(404, 'Заметка не найдена.');
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      if (req.method === 'POST' && pathname === '/api/decisions') {
+        authorize(req);
+        const parsed = await readJson(req);
+        const label = DECISION_LABEL[parsed.decision];
+        if (!label) throw new HttpError(400, 'Решение: ready, puzzle, later, rework или archive.');
+        let idea = null;
+        await store.update((draft) => {
+          idea = draft.ideas.find((item) => item.id === parsed.id && item.status !== 'archive' && item.status !== 'slag');
+          if (!idea) return;
+          idea.status = parsed.decision;
+          idea.decision = label;
+          idea.comment = clipText(parsed.comment, 1000);
+          idea.updatedAt = new Date().toISOString();
+        });
+        if (!idea) throw new HttpError(404, 'Идея для решения не найдена.');
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      if (req.method === 'POST' && pathname === '/api/cycle') {
+        authorize(req);
+        const result = await runInternal();
+        sendJson(res, 200, result);
+        return;
+      }
+      if (req.method === 'GET' && pathname === '/api/brain/next') {
+        authorize(req);
+        const pack = await exclusive(() => buildPackage({ store, fetchImpl: options.fetchImpl }));
+        sendJson(res, 200, pack);
+        return;
+      }
+      if (req.method === 'POST' && pathname === '/api/brain/result') {
+        authorize(req);
+        const parsed = await readJson(req);
+        const result = await exclusive(() => applyResult({
+          store,
+          body: parsed,
+          emit,
+          delayMs: replayDelay,
+        }));
+        sendJson(res, 200, result);
         return;
       }
       sendJson(res, 404, { ok: false, error: 'Не найдено.' });
     } catch (err) {
       const status = err && err.status ? err.status : 500;
-      const error = status === 413 ? 'Слишком большое тело запроса.' : 'Внутренняя ошибка.';
+      const error = status === 500 ? 'Внутренняя ошибка.' : err.message;
       if (status === 500) console.error(`Сбой запроса: ${publicError(err)}`);
       if (!res.headersSent) sendJson(res, status, { ok: false, error });
     }
   });
 
+  function startLoop() {
+    if (!llm.configured || timer) return;
+    timer = setInterval(() => {
+      runInternal().catch((err) => console.error(`Цикл не пойман: ${publicError(err)}`));
+    }, everyMs);
+    if (typeof timer.unref === 'function') timer.unref();
+  }
+
+  function stopLoop() {
+    if (timer) clearInterval(timer);
+    timer = null;
+  }
+
   return {
     server,
-    runtime,
-    providers,
-    async start() {
-      store = options.store || await openStore({
-        databaseUrl: options.databaseUrl,
-      });
-      console.log(store.note);
-      return this;
-    },
+    store,
+    llm,
+    emit,
+    startLoop,
     async close() {
-      runtime.stopLoop();
+      stopLoop();
+      for (const client of clients) {
+        try { client.end(); } catch (_) { /* уже закрыт */ }
+      }
       await new Promise((resolve) => server.close(resolve));
-      if (store) await store.close();
+      await store.close();
     },
   };
 }
 
+async function readJson(req) {
+  const raw = await readBody(req);
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw);
+  } catch (_) {
+    throw new HttpError(400, 'Нужен JSON.');
+  }
+}
+
 async function main() {
   const port = Number(process.env.PORT) || DEFAULT_PORT;
-  const app = await createApp().start();
+  const app = await createApp();
+  const status = llmStatus();
+  console.log(app.store.note);
+  console.log(status.configured
+    ? `Внутренняя нейросеть: ${status.model}. Такт ${cycleIntervalMs() / 60000} мин.`
+    : 'нет ключа нейросети. Цикл делает внешний мозг.');
   await new Promise((resolve, reject) => {
     app.server.once('error', reject);
     app.server.listen(port, '0.0.0.0', resolve);
   });
-  console.log(`Горнило слушает http://0.0.0.0:${port}. Такт каждые ${tickIntervalMs() / 1000} с.`);
-  app.runtime.startLoop();
-  setTimeout(() => {
-    app.runtime.tick().catch((err) => {
-      console.error(`Первый такт не пойман: ${publicError(err)}`);
-    });
-  }, 1000).unref();
-
-  function shutdown(signal) {
-    console.log(`Получен ${signal}, останавливаюсь.`);
+  console.log(`Горнило слушает http://0.0.0.0:${port}`);
+  app.startLoop();
+  const shutdown = () => {
+    console.log('Останавливаюсь.');
     app.close().finally(() => process.exit(0));
     setTimeout(() => process.exit(0), 5000).unref();
-  }
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
-  process.on('SIGINT', () => shutdown('SIGINT'));
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 }
 
 if (require.main === module) {
@@ -249,4 +391,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createApp, tickIntervalMs };
+module.exports = { createApp, cycleIntervalMs };
