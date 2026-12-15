@@ -108,6 +108,8 @@ test('страница, пульс и состояние без ключа', asy
     assert.equal(page.status, 200);
     assert.match(page.raw, /Плавильня/);
     assert.match(page.raw, /hud-bind\.js/);
+    assert.doesNotMatch(page.raw, /18:46/);
+    assert.match(page.raw, /СБОРКА \d{2}\.\d{2}\.\d{4}, \d{2}:\d{2} МСК/);
     assert.match(page.raw, /✕/);
     const simple = await request(port, 'GET', '/simple');
     assert.equal(simple.status, 200);

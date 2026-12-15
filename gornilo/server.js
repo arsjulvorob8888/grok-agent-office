@@ -19,6 +19,17 @@ const DEFAULT_PORT = 8787;
 const CYCLE_MS_DEFAULT = 45 * 60 * 1000;
 const BODY_LIMIT = 256 * 1024;
 
+function buildStamp(iso) {
+  const wall = new Date(Date.parse(iso) + 3 * 3600 * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(wall.getUTCDate())}.${pad(wall.getUTCMonth() + 1)}.${wall.getUTCFullYear()}, ${pad(wall.getUTCHours())}:${pad(wall.getUTCMinutes())}`;
+}
+
+function stampBuild(html, iso) {
+  const stamp = buildStamp(iso);
+  return Buffer.from(String(html).replaceAll('15.12.2026, 18:46', stamp).replaceAll('15.12.2026, 12:29', stamp));
+}
+
 function cycleIntervalMs(env = process.env) {
   const raw = Number(env.GORNILO_CYCLE_MS);
   if (Number.isFinite(raw) && raw >= 60_000) return raw;
@@ -107,7 +118,7 @@ async function createApp(options = {}) {
   const root = path.join(__dirname, 'public');
   const indexHtml = options.indexHtml || fs.readFileSync(path.join(root, 'index.html'));
   const hudPath = path.join(root, 'hud.html');
-  const hudHtml = fs.existsSync(hudPath) ? fs.readFileSync(hudPath) : indexHtml;
+  const hudHtml = stampBuild(fs.existsSync(hudPath) ? fs.readFileSync(hudPath) : indexHtml, startedAt);
   const theoryHtml = fs.existsSync(path.join(root, 'theory.html'))
     ? fs.readFileSync(path.join(root, 'theory.html'))
     : indexHtml;
@@ -639,6 +650,7 @@ async function createApp(options = {}) {
   function startLoop() {
     if (llm.configured && !timer) {
       timer = setInterval(() => {
+        if (!(store.read().settings && store.read().settings.enabled)) return;
         runInternal().catch((err) => console.error(`Цикл не пойман: ${publicError(err)}`));
       }, everyMs);
       if (typeof timer.unref === 'function') timer.unref();

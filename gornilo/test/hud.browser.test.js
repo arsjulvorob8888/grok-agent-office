@@ -595,3 +595,98 @@ test('метрики читаются и не наезжают на 1280 и 390'
     await app.close();
   }
 });
+
+test('выключенное Горнило стоит, шапка плавильни без пустот', async (t) => {
+  if (!chromium || !chromePath()) {
+    t.skip('нет Chrome или playwright-core');
+    return;
+  }
+  const app = await createApp({
+    databaseUrl: '',
+    dataFile: tmpFile(),
+    token: 'test-token',
+    replayDelay: 0,
+    keeperMs: 60 * 60 * 1000,
+    llm: { configured: false, model: null, message: 'нет ключа нейросети' },
+  });
+  await app.store.update((draft) => {
+    draft.ideas.push(idea('live-pitch', 'queue', 'Живой питч про резюме', 'science', '', 'Только карьера DevOps'));
+    draft.settings.enabled = false;
+  });
+  const port = await new Promise((resolve, reject) => {
+    app.server.once('error', reject);
+    app.server.listen(0, '127.0.0.1', () => resolve(app.server.address().port));
+  });
+  const browser = await chromium.launch({
+    executablePath: chromePath(),
+    headless: true,
+    args: ['--no-sandbox', '--disable-dev-shm-usage'],
+  });
+  try {
+    const page = await browser.newPage();
+    await page.addInitScript(() => {
+      localStorage.setItem('gornilo-token', 'test-token');
+      localStorage.setItem('gornilo-help-seen', '1');
+    });
+    fs.mkdirSync('/opt/cursor/artifacts', { recursive: true });
+    for (const width of [1024, 1366, 1920]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('#g-power');
+      const box = await page.evaluate(() => {
+        const top = document.querySelector('#gx .gx-top').getBoundingClientRect();
+        const big = document.querySelector('#gx .gx-big').getBoundingClientRect();
+        const title = document.querySelector('#gx .gx-title').getBoundingClientRect();
+        const mode = document.querySelector('#gx .gx-mode').getBoundingClientRect();
+        const kpis = document.querySelector('#gx .gx-kpis').getBoundingClientRect();
+        const empties = [];
+        document.querySelectorAll('#gx .gx-top *').forEach((el) => {
+          const rect = el.getBoundingClientRect();
+          const text = (el.innerText || '').replace(/\s+/g, '');
+          if (rect.height > 100 && rect.width > 80 && text.length < 2 && el.childElementCount === 0) {
+            empties.push(`${el.tagName}.${el.className}`);
+          }
+        });
+        return {
+          gapAbove: Math.round(big.top - top.top),
+          between: Math.round(kpis.top - big.bottom),
+          titleW: Math.round(title.width),
+          titleH: Math.round(title.height),
+          modeW: Math.round(mode.width),
+          empties,
+        };
+      });
+      assert.ok(box.gapAbove < 100, `пусто над плитками ${box.gapAbove} на ${width}`);
+      assert.ok(box.between < 100, `пусто под плитками ${box.between} на ${width}`);
+      assert.ok(box.titleH < 48, `заголовок столбиком ${box.titleH} на ${width}`);
+      assert.ok(box.titleW > 220, `заголовок узкий ${box.titleW} на ${width}`);
+      assert.ok(box.modeW > 180, `фокус узкий ${box.modeW} на ${width}`);
+      assert.deepEqual(box.empties, [], `пустые блоки на ${width}`);
+      await page.screenshot({ path: `/opt/cursor/artifacts/gornilo-top-${width}.png`, fullPage: false });
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => window.GorniloScenePaused === true);
+    await page.waitForSelector('#g-idle');
+    assert.match(await page.locator('#g-idle').innerText(), /Горнило выключено · режим ожидания/);
+    assert.equal(await page.locator('#live-replay').isVisible().catch(() => false), false);
+    const sample = () => page.evaluate(() => {
+      const canvas = document.getElementById('cv');
+      const data = canvas.getContext('2d').getImageData(0, 0, Math.min(canvas.width, 80), Math.min(canvas.height, 80)).data;
+      let hash = 0;
+      for (let i = 0; i < data.length; i += 17) hash = (hash + data[i] * (i + 1)) % 10000019;
+      return hash;
+    });
+    await page.waitForTimeout(400);
+    const first = await sample();
+    await page.waitForTimeout(2000);
+    assert.equal(await sample(), first);
+    assert.equal(await page.evaluate(() => window.GorniloScenePaused), true);
+    const end = await page.evaluate(async () => (await fetch('/api/state')).json());
+    assert.equal(end.settings.enabled, false);
+    await page.screenshot({ path: '/opt/cursor/artifacts/gornilo-idle.png', fullPage: false });
+  } finally {
+    await browser.close();
+    await app.close();
+  }
+});
