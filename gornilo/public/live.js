@@ -76,9 +76,14 @@
         try { storage.setItem('gornilo-token', value || ''); } catch (_) { /* приватный режим */ }
       },
       getToken: token,
-      stream(onEvent) {
-        if (typeof EventSource !== 'function') return { close() {} };
+      stream(onEvent, onStatus) {
+        if (typeof EventSource !== 'function') {
+          if (onStatus) onStatus('offline');
+          return { close() {} };
+        }
         const source = new EventSource(`${base}/api/events`);
+        source.onopen = () => { if (onStatus) onStatus('online'); };
+        source.onerror = () => { if (onStatus) onStatus('offline'); };
         source.addEventListener('pipeline', (event) => {
           try { onEvent(JSON.parse(event.data)); } catch (_) { /* битое событие пропускаем */ }
         });
