@@ -629,6 +629,20 @@ test('окно правки переносит тестовую идею по п
       localStorage.setItem('gornilo-help-seen', '1');
     });
     await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#g-ask');
+    assert.match(await page.locator('#g-ask').innerText(), /Сейчас Горнило ищет ответ на вопрос/);
+    assert.equal(await page.locator('#f-own').evaluate((node) => node.tagName), 'TEXTAREA');
+    await page.fill('#f-own', 'Запуск, доработка и оптимизация Горнила');
+    await page.click('#f-own-b');
+    await page.waitForFunction(async () => {
+      const fresh = await (await fetch('/api/state')).json();
+      return fresh.settings.ask && fresh.settings.ask.theme.includes('оптимизация Горнила') && fresh.settings.ask.level === 4;
+    });
+    assert.match(await page.locator('#g-ask').innerText(), /мозг формулирует задачу/);
+    assert.equal(await page.locator('#lad li.on').getAttribute('data-i'), '4');
+    assert.equal(await page.locator('#lad li.past').count(), 3);
+    const inputsBefore = await page.evaluate(async () => (await fetch('/api/state')).json());
+    assert.ok(inputsBefore.settings.inputs.length >= 1);
     await page.click('#g-wait');
     await page.waitForSelector('#gx-pg [data-move="slag"]');
     assert.equal(await page.locator('#gx-pg [data-move="queue"]').getAttribute('aria-pressed'), 'true');

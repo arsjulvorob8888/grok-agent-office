@@ -76,6 +76,7 @@ function defaultSettings() {
     inputs: clone(INPUTS),
     ladder: clone(LADDER),
     focus: { mode: 'all', ids: [] },
+    ask: { level: 1, theme: '', task: '', question: '' },
     diversity: 'mixed',
     enabled: false,
     pauseMinutes: 0,
@@ -150,6 +151,17 @@ function sanitizeLadderItem(input) {
   return { id: clipText(input.id, 40) || newId(), title, kind };
 }
 
+function sanitizeAsk(input) {
+  const raw = input && typeof input === 'object' ? input : {};
+  const level = Number(raw.level);
+  return {
+    level: Number.isInteger(level) && level >= 1 && level <= 6 ? level : 1,
+    theme: clipText(raw.theme, 400),
+    task: clipText(raw.task, 400),
+    question: clipText(raw.question, 400),
+  };
+}
+
 function sanitizeSettings(input, base) {
   const settings = clone(base || defaultSettings());
   const incoming = input && typeof input === 'object' ? input : {};
@@ -185,6 +197,7 @@ function sanitizeSettings(input, base) {
   settings.focus.ids = ids.filter((id) => knownIds.has(id)).slice(0, 20);
   if (settings.focus.mode === 'one') settings.focus.ids = settings.focus.ids.slice(0, 1);
   if (DIVERSITY.includes(incoming.diversity)) settings.diversity = incoming.diversity;
+  settings.ask = sanitizeAsk(incoming.ask || settings.ask);
   if (typeof incoming.enabled === 'boolean') settings.enabled = incoming.enabled;
   else settings.enabled = settings.enabled === true;
   if (incoming.pauseMinutes !== undefined && incoming.pauseMinutes !== null && incoming.pauseMinutes !== '') {
