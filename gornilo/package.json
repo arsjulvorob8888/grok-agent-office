@@ -1,0 +1,17 @@
+{
+  "name": "gornilo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Горнило — скелет конвейера научных идей для бесплатного веб-сервиса Render.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test --test-concurrency=1 test/api.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  }
+}
