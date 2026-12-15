@@ -105,10 +105,14 @@ async function createApp(options = {}) {
   const hook = webhookConfig(env, options);
   const root = path.join(__dirname, 'public');
   const indexHtml = options.indexHtml || fs.readFileSync(path.join(root, 'index.html'));
+  const hudPath = path.join(root, 'hud.html');
+  const hudHtml = fs.existsSync(hudPath) ? fs.readFileSync(hudPath) : indexHtml;
   const theoryHtml = fs.existsSync(path.join(root, 'theory.html'))
     ? fs.readFileSync(path.join(root, 'theory.html'))
     : indexHtml;
   const liveJs = fs.readFileSync(path.join(root, 'live.js'));
+  const bindPath = path.join(root, 'hud-bind.js');
+  const bindJs = fs.existsSync(bindPath) ? fs.readFileSync(bindPath) : Buffer.from('');
   const clients = new Set();
   let busy = false;
   let authFails = 0;
@@ -229,6 +233,10 @@ async function createApp(options = {}) {
     const pathname = url.pathname;
     try {
       if (req.method === 'GET' && pathname === '/') {
+        sendBytes(res, 200, hudHtml, 'text/html; charset=utf-8');
+        return;
+      }
+      if (req.method === 'GET' && pathname === '/simple') {
         sendBytes(res, 200, indexHtml, 'text/html; charset=utf-8');
         return;
       }
@@ -238,6 +246,10 @@ async function createApp(options = {}) {
       }
       if (req.method === 'GET' && pathname === '/live.js') {
         sendBytes(res, 200, liveJs, 'application/javascript; charset=utf-8');
+        return;
+      }
+      if (req.method === 'GET' && pathname === '/hud-bind.js') {
+        sendBytes(res, 200, bindJs, 'application/javascript; charset=utf-8');
         return;
       }
       if (req.method === 'GET' && pathname === '/health') {
