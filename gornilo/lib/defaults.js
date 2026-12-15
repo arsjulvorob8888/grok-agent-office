@@ -94,6 +94,9 @@ function defaultState() {
       running: false,
       inputCursor: 0,
       requestedAt: null,
+      thinking: false,
+      lastWebhookAt: null,
+      lastBrainAt: null,
     },
   };
 }
@@ -187,6 +190,9 @@ function normalizeState(input) {
   state.meta.lastError = typeof meta.lastError === 'string' ? meta.lastError : null;
   state.meta.inputCursor = Number.isFinite(meta.inputCursor) ? meta.inputCursor : 0;
   state.meta.requestedAt = typeof meta.requestedAt === 'string' ? meta.requestedAt : null;
+  state.meta.thinking = meta.thinking === true;
+  state.meta.lastWebhookAt = typeof meta.lastWebhookAt === 'string' ? meta.lastWebhookAt : null;
+  state.meta.lastBrainAt = typeof meta.lastBrainAt === 'string' ? meta.lastBrainAt : null;
   state.meta.running = false;
   if (meta.brain && typeof meta.brain.cycleId === 'string' && Array.isArray(meta.brain.urls)) {
     state.meta.brain = {

@@ -65,6 +65,10 @@ function alreadyMessage(requestedAt) {
   return `Заявка уже принята в ${formatMskClock(requestedAt)} МСК.`;
 }
 
+function thinkingMessage(requestedAt) {
+  return `Цикл запущен в ${formatMskClock(requestedAt)} МСК. Внешний мозг (Путин) уже думает — идеи появятся в очереди решений примерно через 5–15 минут.`;
+}
+
 module.exports = {
   DEFAULT_HOURS,
   parseBrainSchedule,
@@ -74,4 +78,5 @@ module.exports = {
   formatMskHour,
   acceptanceMessage,
   alreadyMessage,
+  thinkingMessage,
 };

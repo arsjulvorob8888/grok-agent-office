@@ -243,6 +243,81 @@ test('заявка на цикл копится один раз и снимае�
   }
 });
 
+function bootWithWebhook(webhookFetch) {
+  return createApp({
+    databaseUrl: '',
+    dataFile: tmpFile(),
+    token: 'test-token',
+    replayDelay: 0,
+    webhookUrl: 'https://brain.example/hook',
+    webhookSecret: 'hook-secret-value',
+    webhookFetch,
+    fetchImpl: async () => fakeFetch(),
+    llm: { configured: false, model: null, message: 'нет ключа нейросети' },
+  });
+}
+
+test('вебхук будит мозг сразу и не отдаёт секрет', async () => {
+  const calls = [];
+  const app = await bootWithWebhook(async (url, opts) => {
+    calls.push({ url, authorization: opts.headers.Authorization, body: JSON.parse(opts.body) });
+    return { status: 200 };
+  });
+  const port = await listen(app.server);
+  try {
+    const cycle = await request(port, 'POST', '/api/cycle', {}, 'test-token');
+    assert.equal(cycle.status, 200);
+    assert.equal(cycle.json.woke, true);
+    assert.match(cycle.json.message, /Цикл запущен в \d{2}:\d{2} МСК\. Внешний мозг \(Путин\) уже думает/);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, 'https://brain.example/hook');
+    assert.equal(calls[0].authorization, 'Bearer hook-secret-value');
+    assert.equal(calls[0].body.event, 'gornilo.cycle_requested');
+    assert.equal(typeof calls[0].body.queue, 'number');
+    const state = await request(port, 'GET', '/api/state');
+    assert.equal(state.json.brainWebhook, true);
+    assert.equal(state.json.cycle.thinking, true);
+    assert.equal(state.raw.includes('hook-secret-value'), false);
+    assert.equal(state.raw.includes('brain.example'), false);
+
+    const repeat = await request(port, 'POST', '/api/cycle', {}, 'test-token');
+    assert.equal(repeat.json.already, true);
+    assert.match(repeat.json.message, /Заявка уже принята/);
+    assert.equal(calls.length, 1);
+
+    await request(port, 'GET', '/api/brain/next', null, 'test-token');
+    const cleared = await request(port, 'GET', '/api/state');
+    assert.equal(cleared.json.cycle.thinking, false);
+    assert.equal(cleared.json.cycle.requestedAt, null);
+    assert.equal(cleared.json.cycle.brainRecent, true);
+    assert.equal(cleared.raw.includes('hook-secret-value'), false);
+  } finally {
+    await app.close();
+  }
+});
+
+test('упавший вебхук повторяется один раз и оставляет заявку по расписанию', async () => {
+  let calls = 0;
+  const app = await bootWithWebhook(async () => {
+    calls += 1;
+    return { status: 503 };
+  });
+  const port = await listen(app.server);
+  try {
+    const cycle = await request(port, 'POST', '/api/cycle', {}, 'test-token');
+    assert.equal(calls, 2);
+    assert.equal(cycle.json.woke, false);
+    assert.match(cycle.json.message, /Заявка на цикл принята/);
+    assert.match(cycle.json.message, /ближайший запуск/);
+    const state = await request(port, 'GET', '/api/state');
+    assert.equal(state.json.cycle.thinking, false);
+    assert.equal(state.json.cycle.requestedAt, cycle.json.requestedAt);
+    assert.equal(state.raw.includes('hook-secret-value'), false);
+  } finally {
+    await app.close();
+  }
+});
+
 test('внутренний адрес не запрашивается, цикл без ключа не падает', async () => {
   let calls = 0;
   const app = await createApp({

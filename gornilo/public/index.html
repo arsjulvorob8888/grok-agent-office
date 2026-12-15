@@ -36,6 +36,8 @@ h1 span{color:var(--amb)}
 .lamp.on{background:var(--ok);box-shadow:0 0 10px var(--ok)}
 .lamp.wait{background:var(--amb)}
 .lamp.bad{background:var(--red)}
+.lamp.pulse,.think{animation:pulse 1.1s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.35}}
 .banner{margin-top:12px;border:1px solid rgba(255,181,71,.5);color:var(--amb);padding:10px 12px;background:rgba(255,181,71,.07)}
 .grid{display:grid;grid-template-columns:300px 1fr 380px;gap:12px;margin-top:12px}
 .panel{border:1px solid var(--line);background:var(--pan);border-radius:4px;padding:12px;position:relative}
@@ -185,10 +187,15 @@ function render() {
   const llm = state.llm || {};
   const cycle = state.cycle || {};
   const lamp = document.getElementById('lamp');
-  lamp.className = 'lamp ' + (cycle.running ? 'wait' : llm.configured ? 'on' : 'bad');
+  if (!llm.configured && cycle.thinking) lamp.className = 'lamp wait pulse';
+  else if (!llm.configured && cycle.brainRecent) lamp.className = 'lamp on';
+  else lamp.className = 'lamp ' + (cycle.running ? 'wait' : llm.configured ? 'on' : 'bad');
+  const statusEl = document.getElementById('status');
   let status = cycle.running ? 'цикл идёт' : (llm.configured ? llm.model : 'внешний мозг');
-  if (!llm.configured && cycle.requestedAt) status = `внешний мозг · заявка ждёт · ближайший ${cycle.nextRunLabel || ''}`;
-  document.getElementById('status').textContent = status;
+  if (!llm.configured && cycle.thinking) status = 'мозг думает…';
+  else if (!llm.configured && cycle.requestedAt) status = `внешний мозг · заявка ждёт · ближайший ${cycle.nextRunLabel || ''}`;
+  statusEl.textContent = status;
+  statusEl.className = cycle.thinking ? 'mono think' : 'mono';
   const banner = document.getElementById('banner');
   banner.hidden = Boolean(llm.configured);
   banner.textContent = llm.configured ? '' : 'нет ключа нейросети. Цикл делает внешний мозг.';
@@ -391,7 +398,8 @@ async function onRun() {
   if (state) render();
   try {
     const result = await live.runCycle();
-    if (result && result.missingKey) showToast(result.message, result.already ? 'warn' : 'ok');
+    if (result && result.woke) showToast(result.message, 'ok');
+    else if (result && result.missingKey) showToast(result.message, result.already ? 'warn' : 'ok');
     else showToast('Цикл запущен', 'ok');
     await refresh();
   } catch (error) {
