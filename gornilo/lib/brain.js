@@ -242,6 +242,7 @@ async function applyResult({ store, body, emit, delayMs = 0 }) {
       warnings.push(`«${title}» не попал в очередь: отсев его отклонил.`);
       continue;
     }
+    const passed = verdicts.find((item) => item && verdictOf(item.verdict) === 'pass' && norm(item.title) === norm(title));
     const idea = blankIdea({
       title,
       essence,
@@ -252,6 +253,7 @@ async function applyResult({ store, body, emit, delayMs = 0 }) {
       projects: clipText(row.projects, 400),
       firstStep: clipText(row.firstStep, 400),
       links: cleanLinks(row.links, allowed, warnings, title),
+      scores: scoresOf((row.scores && typeof row.scores === 'object') ? row.scores : (passed && passed.scores)),
       ladderId: ladderIds.has(row.ladderId) ? row.ladderId : '',
       inputs: (Array.isArray(row.inputs) ? row.inputs : []).filter((id) => inputIds.has(id)).slice(0, 5),
       status: 'queue',
@@ -370,9 +372,114 @@ function replayEvents({ grains, crossings, editor, created, warnings }) {
   return events;
 }
 
+const OWNER_FOLDERS = new Set(['ready', 'puzzle', 'later']);
+const TEXT_FIELDS = {
+  title: 140,
+  essence: 800,
+  task: 200,
+  analysis: 800,
+  pros: 400,
+  cons: 400,
+  projects: 400,
+  firstStep: 400,
+};
+
+function findOpenIdea(state, id) {
+  return (state.ideas || []).find((idea) => idea.id === id && idea.status !== 'archive') || null;
+}
+
+function editableLinks(raw) {
+  if (!Array.isArray(raw)) throw new HttpError(400, 'links должен быть массивом.');
+  const out = [];
+  for (const link of raw) {
+    if (!link || typeof link !== 'object') continue;
+    const url = typeof link.url === 'string' ? link.url.trim() : '';
+    if (!url) continue;
+    if (!isPublicHttp(url)) throw new HttpError(400, 'Ссылка должна быть публичным http(s).');
+    out.push({ title: clipText(link.title || url, 160), url });
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
+function preview(value) {
+  if (value == null || value === '') return 'пусто';
+  const text = typeof value === 'string' ? value : JSON.stringify(value);
+  return clipText(text, 80);
+}
+
+async function moveToSlag({ store, id, reason, emit }) {
+  const text = clipText(reason, 2000);
+  if (!text) throw new HttpError(400, 'Нужна причина шлака.');
+  let idea = null;
+  await store.update((draft) => {
+    idea = findOpenIdea(draft, id);
+    if (!idea || OWNER_FOLDERS.has(idea.status)) return;
+    idea.status = 'slag';
+    idea.reason = text;
+    idea.updatedAt = new Date().toISOString();
+  });
+  if (!idea) throw new HttpError(404, 'Идея не найдена.');
+  if (OWNER_FOLDERS.has(idea.status)) {
+    throw new HttpError(409, 'Решение хозяина не меняется через шлак.');
+  }
+  await emit({ type: 'judge', message: `Мозг перенёс в шлак: «${idea.title}». ${text}` });
+  return { ok: true, id: idea.id, status: 'slag', decision: idea.decision || '' };
+}
+
+async function patchPitch({ store, id, body, emit }) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw new HttpError(400, 'Нужен JSON-объект правки.');
+  }
+  const keys = Object.keys(TEXT_FIELDS).concat(['links', 'scores']);
+  if (!keys.some((key) => body[key] !== undefined)) {
+    throw new HttpError(400, 'Нет полей для правки.');
+  }
+  const next = {};
+  for (const [field, limit] of Object.entries(TEXT_FIELDS)) {
+    if (body[field] === undefined) continue;
+    if (typeof body[field] !== 'string') throw new HttpError(400, `Поле ${field} должно быть строкой.`);
+    next[field] = clipText(body[field], limit);
+  }
+  if (next.title === '') throw new HttpError(400, 'Название не может быть пустым.');
+  if (body.links !== undefined) next.links = editableLinks(body.links);
+  if (body.scores !== undefined) next.scores = scoresOf(body.scores);
+
+  let idea = null;
+  const changes = [];
+  await store.update((draft) => {
+    idea = findOpenIdea(draft, id);
+    if (!idea) return;
+    for (const [field, value] of Object.entries(next)) {
+      const before = idea[field];
+      const same = JSON.stringify(before ?? '') === JSON.stringify(value ?? '');
+      if (same) continue;
+      changes.push({ field, before, after: value });
+      idea[field] = value;
+    }
+    if (changes.length) idea.updatedAt = new Date().toISOString();
+  });
+  if (!idea) throw new HttpError(404, 'Идея не найдена.');
+  if (changes.length) {
+    const parts = changes.map((change) => `${change.field} «${preview(change.before)}» → «${preview(change.after)}»`);
+    await emit({
+      type: 'editor',
+      message: `Правка «${changes.some((item) => item.field === 'title') ? preview(changes.find((item) => item.field === 'title').before) : idea.title}»: ${parts.join('; ')}.`,
+    });
+  }
+  return {
+    ok: true,
+    id: idea.id,
+    changed: changes.map((change) => change.field),
+    decision: idea.decision || '',
+  };
+}
+
 module.exports = {
   DECISION_LABEL,
   HttpError,
   buildPackage,
   applyResult,
+  moveToSlag,
+  patchPitch,
 };

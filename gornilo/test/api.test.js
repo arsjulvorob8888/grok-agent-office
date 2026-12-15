@@ -178,6 +178,8 @@ test('внешний мозг: пакет, очередь, шлак, повто�
     assert.equal(result.json.slag, 1);
     const state = await request(port, 'GET', '/api/state');
     assert.equal(state.json.queue.length, 1);
+    assert.equal(state.json.queue[0].scores.novelty, 4);
+    assert.equal(state.json.queue[0].scores.usefulness, 5);
     assert.equal(state.json.queue[0].links.length, 1);
     assert.equal(state.json.queue[0].links[0].url, 'https://example.com/alpha');
     assert.match(state.json.folders.slag[0].reason, /первого шага/);
@@ -202,6 +204,87 @@ test('внешний мозг: пакет, очередь, шлак, повто�
     const third = await request(port, 'GET', '/api/brain/next', null, 'test-token');
     assert.ok(third.json.knownTitles.includes('Карьерный ход из статьи'));
     assert.equal(third.json.taste.some((row) => row.decision === 'Отказ'), true);
+  } finally {
+    await app.close();
+  }
+});
+
+test('мозг переносит в шлак и правит питч, не трогая решение хозяина', async () => {
+  const { app, port } = await boot();
+  try {
+    const pack = await request(port, 'GET', '/api/brain/next', null, 'test-token');
+    await request(port, 'POST', '/api/brain/result', cycleBody(pack.json.cycleId), 'test-token');
+    const state = await request(port, 'GET', '/api/state');
+    const pitch = state.json.queue[0];
+    const locked = await request(port, 'POST', '/api/decisions', {
+      id: pitch.id,
+      decision: 'ready',
+      comment: 'берём',
+    }, 'test-token');
+    assert.equal(locked.status, 200);
+
+    const blocked = await request(port, 'POST', `/api/pitch/${pitch.id}/slag`, {
+      reason: 'Мозг передумал, но хозяин уже оставил идею.',
+    }, 'test-token');
+    assert.equal(blocked.status, 409);
+    const still = await request(port, 'GET', '/api/state');
+    assert.equal(still.json.folders.ready[0].id, pitch.id);
+    assert.equal(still.json.folders.ready[0].decision, 'Оставить');
+
+    const second = await request(port, 'GET', '/api/brain/next', null, 'test-token');
+    const slagBody = cycleBody(second.json.cycleId);
+    slagBody.pitches[0].title = 'Ход, который мозг отправит в шлак';
+    slagBody.pitches[0].essence = 'Отдельная суть, не похожая на карьерную строку резюме.';
+    slagBody.verdicts[0].title = slagBody.pitches[0].title;
+    slagBody.crossings[0].title = slagBody.pitches[0].title;
+    slagBody.editor[0].title = slagBody.pitches[0].title;
+    await request(port, 'POST', '/api/brain/result', slagBody, 'test-token');
+    const open = (await request(port, 'GET', '/api/state')).json.queue[0];
+    const noKey = await request(port, 'POST', `/api/pitch/${open.id}/slag`, { reason: 'Длинная причина без ключа хозяина.' });
+    assert.equal(noKey.status, 401);
+    const empty = await request(port, 'POST', `/api/pitch/${open.id}/slag`, { reason: ' ' }, 'test-token');
+    assert.equal(empty.status, 400);
+    const slag = await request(port, 'POST', `/api/pitch/${open.id}/slag`, {
+      reason: 'Полная причина: шаг не помогает хозяину и повторяет уже виденное.',
+    }, 'test-token');
+    assert.equal(slag.status, 200);
+    assert.equal(slag.json.status, 'slag');
+    assert.equal(slag.json.decision, '');
+    const afterSlag = await request(port, 'GET', '/api/state');
+    assert.equal(afterSlag.json.queue.length, 0);
+    assert.equal(afterSlag.json.folders.slag.at(-1).id, open.id);
+    assert.equal(afterSlag.json.folders.slag.at(-1).decision, '');
+    assert.match(afterSlag.json.events.at(-1).message, /Мозг перенёс в шлак/);
+
+    const third = await request(port, 'GET', '/api/brain/next', null, 'test-token');
+    const body = cycleBody(third.json.cycleId);
+    body.pitches[0].title = 'Другой ход из статьи';
+    body.pitches[0].essence = 'Другая строка в резюме, не повтор.';
+    body.verdicts[0].title = 'Другой ход из статьи';
+    body.crossings[0].title = 'Другой ход из статьи';
+    body.editor[0].title = 'Другой ход из статьи';
+    await request(port, 'POST', '/api/brain/result', body, 'test-token');
+    const fresh = (await request(port, 'GET', '/api/state')).json.queue[0];
+    const patched = await request(port, 'PATCH', `/api/pitch/${fresh.id}`, {
+      title: 'Ход в резюме без шаблона',
+      projects: 'Только DevOps',
+      scores: { novelty: 3, usefulness: 4, feasibility: 4, fit: 5, firstStep: 4 },
+    }, 'test-token');
+    assert.equal(patched.status, 200);
+    assert.deepEqual(patched.json.changed.sort(), ['projects', 'scores', 'title']);
+    assert.equal(patched.json.decision, '');
+    const edited = await request(port, 'GET', '/api/state');
+    const saved = edited.json.queue[0];
+    assert.equal(saved.title, 'Ход в резюме без шаблона');
+    assert.equal(saved.projects, 'Только DevOps');
+    assert.equal(saved.scores.fit, 5);
+    assert.equal(saved.decision, '');
+    assert.equal(saved.status, 'queue');
+    const journal = edited.json.events.at(-1).message;
+    assert.match(journal, /Правка/);
+    assert.match(journal, /Другой ход из статьи/);
+    assert.match(journal, /Ход в резюме без шаблона/);
+    assert.match(journal, /Только DevOps/);
   } finally {
     await app.close();
   }

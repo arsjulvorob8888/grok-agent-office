@@ -18,6 +18,14 @@ GORNILO_TOKEN='длинный-секрет' node gornilo/server.js
 curl -sS http://127.0.0.1:8787/health
 curl -sS http://127.0.0.1:8787/api/state
 curl -sS http://127.0.0.1:8787/api/brain/next -H "Authorization: Bearer длинный-секрет"
+curl -sS -X POST http://127.0.0.1:8787/api/pitch/ID/slag \
+  -H "Authorization: Bearer длинный-секрет" \
+  -H "Content-Type: application/json" \
+  -d '{"reason":"Полная причина: идея не даёт хозяину первого шага."}'
+curl -sS -X PATCH http://127.0.0.1:8787/api/pitch/ID \
+  -H "Authorization: Bearer длинный-секрет" \
+  -H "Content-Type: application/json" \
+  -d '{"projects":"Только DevOps","scores":{"novelty":3,"usefulness":4,"feasibility":4,"fit":5,"firstStep":4}}'
 ```
 
 Проверка:
@@ -63,7 +71,9 @@ npm test --prefix gornilo
 - `PUT /api/settings`
 - `POST /api/notes` `{ "text" }`
 - `DELETE /api/notes/:id`
-- `POST /api/decisions` `{ "id", "decision", "comment" }` — decision: `ready`, `puzzle`, `later`, `rework`, `archive`
+- `POST /api/decisions` `{ "id", "decision", "comment" }` — decision: `ready`, `puzzle`, `later`, `rework`, `archive`. Это решение хозяина.
+- `POST /api/pitch/:id/slag` `{ "reason" }` — мозг переносит идею в шлак с причиной. Не удаляет и не пишет решение хозяина. Идеи в `ready`, `puzzle` и `later` отвечают `409`.
+- `PATCH /api/pitch/:id` — правка питча: `title`, `essence`, `task`, `analysis`, `pros`, `cons`, `projects`, `firstStep`, `links`, `scores`. В журнал и SSE пишется старое и новое. Статус и решение хозяина не меняются.
 - `POST /api/cycle` — внутренний цикл, если ключ нейросети есть; иначе короткая отметка, что цикл делает внешний мозг
 - `GET /api/brain/next` — пакет на один цикл
 - `POST /api/brain/result` — результат цикла
