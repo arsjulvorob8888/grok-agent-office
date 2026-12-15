@@ -78,11 +78,20 @@ async function noteFailure(store, emit, now, message) {
   return stopped ? 'stopped' : 'retry';
 }
 
-async function advanceKeeper({ store, hook, post, emit, now = Date.now() }) {
+function webhookSeeds(state) {
+  return (state.ownerSeeds || []).filter((row) => row && row.id && !row.consumedAt).slice(0, 20).map((row) => ({
+    id: row.id,
+    text: row.text || '',
+    at: row.at || '',
+    from: 'owner',
+  }));
+}
+
+async function advanceKeeper({ store, hook, post, emit, now = Date.now(), force = false }) {
   const state = store.read();
   const settings = state.settings || {};
   const meta = state.meta || {};
-  if (!settings.enabled) {
+  if (!settings.enabled && !force) {
     if (meta.nextCycleAt) await store.update((draft) => { draft.meta.nextCycleAt = null; });
     return { action: 'off' };
   }
@@ -113,6 +122,7 @@ async function advanceKeeper({ store, hook, post, emit, now = Date.now() }) {
         queue,
         source: 'keeper',
         corrections: (state.corrections || []).slice(-50),
+        ownerSeeds: webhookSeeds(state),
       },
     });
   }
@@ -138,7 +148,9 @@ module.exports = {
   ERROR_DELAY_MS,
   STOP_TEXT,
   pauseMs,
+  webhookSeeds,
   bumpCycleCount,
   scheduleAfterCycle,
   advanceKeeper,
+  cycleIsOpen,
 };

@@ -27,7 +27,7 @@
     ready: 'Сильная законченная идея, самостоятельный проект.',
     puzzle: 'Сильная идея, которая реально улучшает готовые проекты/идеи (технология, функция), сама по себе не реализуется.',
     later: 'Хорошие, но сейчас не до них, выбросить жалко.',
-    rework: 'Сильная, но требует улучшений/новых идей/корректировок.',
+    rework: 'Сильные идеи, которым нужны улучшения или новые идеи',
     slag: 'Не подходит ни под один критерий, бесполезная.',
   };
   let state = null;
@@ -379,13 +379,15 @@
     const parents = parentsOf(idea);
     const nearest = nearestInFolders(idea);
     const improves = improvesLine(idea);
-    const status = idea.decidedBy === 'brain'
+    const status = idea.fromOwner
+      ? `от хозяина · ${idea.grainStage || 'зерно принято'}`
+      : idea.decidedBy === 'brain'
       ? `разложил мозг${improves ? ` · улучшает: ${improves}` : ''}${idea.missing ? ` · не хватает: ${idea.missing}` : ''}`
       : (idea.decision || STATUS_LABEL[idea.status] || 'нет данных');
     if (titleNode) titleNode.textContent = `${idea.title}${versionSuffix(idea)}`;
     write('c-auto', '· живая идея');
     write('c-stg', status);
-    write('c-src', inputs.length ? inputs.map((id) => SRC_NAME[id] || id).join(', ') : 'нет данных');
+    write('c-src', idea.fromOwner ? 'от хозяина' : (inputs.length ? inputs.map((id) => SRC_NAME[id] || id).join(', ') : 'нет данных'));
     write('c-age', '');
     write('c-i1', parents.length ? parents.join(' → ') : (inputs.length ? inputs.map((id) => SRC_NAME[id] || id).join(', ') : 'нет данных'));
     write('c-i2', idea.analysis || 'нет данных');
@@ -430,6 +432,61 @@
     paintChrome();
     paintRun();
     paintSwitch();
+    paintKpis();
+  }
+
+  function todayKey() {
+    return mskStamp(new Date().toISOString()).day;
+  }
+
+  function isToday(idea) {
+    return mskStamp(idea && (idea.updatedAt || idea.createdAt)).day === todayKey();
+  }
+
+  function setKpi(id, value, label, title) {
+    const node = $(id);
+    if (!node) return;
+    const tile = node.closest('.gx-kpi');
+    node.textContent = value;
+    const caption = tile && tile.querySelector('i');
+    if (caption) caption.textContent = label;
+    if (tile) tile.title = title;
+  }
+
+  function paintKpis() {
+    if (!state) return;
+    const day = todayKey();
+    const events = list(state.events);
+    const onDay = (event) => mskStamp(event && event.at).day === day;
+    const ideas = allIdeas();
+    const touched = ideas.filter(isToday);
+    const slagToday = list(folders().slag).filter(isToday).length;
+    setKpi('k-in', String(events.filter((event) => event.type === 'grain' && onDay(event)).length), 'зёрен сегодня', 'Сколько зёрен журнал записал сегодня по Москве.');
+    setKpi('k-sy', String(events.filter((event) => event.type === 'cross' && onDay(event)).length), 'синтезов сегодня', 'Сколько скрещиваний журнал записал сегодня по Москве.');
+    if (!touched.length) setKpi('k-ot', 'нет данных', 'отсеяно сегодня', 'Доля идей, ушедших в шлак сегодня. За сегодня записей ещё нет.');
+    else setKpi('k-ot', `${Math.round(slagToday / touched.length * 100)}%`, 'отсеяно сегодня', `В шлак сегодня ушло ${slagToday} из ${touched.length} идей, которых коснулись сегодня.`);
+    const focus = state.settings && state.settings.focus;
+    const mode = focus && focus.mode;
+    if (!ideas.length) setKpi('k-fc', 'нет данных', 'доля фокуса', 'Доля идей в выбранном фокусе. Идей в базе ещё нет.');
+    else if (!mode || mode === 'all') setKpi('k-fc', 'все', 'фокус: все', 'Фокус лестницы не сужен: учитываются все направления.');
+    else {
+      const ids = new Set(list(focus.ids));
+      const hit = ideas.filter((idea) => ids.has(idea.ladderId)).length;
+      setKpi('k-fc', `${Math.round(hit / ideas.length * 100)}%`, 'доля фокуса', `В выбранном фокусе ${hit} из ${ideas.length} идей.`);
+    }
+    setKpi('k-dup', String(events.filter((event) => event.type === 'novelty' && onDay(event)).length), 'дубли сегодня', 'Сколько близких повторов журнал отклонил сегодня.');
+    const rework = list(folders().rework);
+    if (!rework.length) setKpi('k-lp', 'нет данных', 'петля', 'Сравнение новой версии с исходной. Таких пар в базе ещё нет.');
+    else setKpi('k-lp', String(rework.length), 'на доработке', `Сейчас на доработке ${rework.length}. Пары «стало сильнее исходного» база отдельно не хранит, поэтому здесь число, не процент.`);
+    const returned = list(state.corrections).filter((row) => row.from === 'slag').length;
+    const button = $('k-au');
+    if (button) {
+      const value = button.querySelector('b');
+      if (value) value.textContent = String(returned);
+      const caption = button.querySelector('i');
+      if (caption) caption.textContent = 'из шлака';
+      button.title = `Вернули из шлака: ${returned}. Сейчас в шлаке: ${list(folders().slag).length}.`;
+    }
   }
 
   function paintRun() {
@@ -470,7 +527,7 @@
       ['ready', 'Готовые'],
       ['puzzle', 'Пазлы'],
       ['later', 'Отложено'],
-      ['rework', 'На доработку'],
+      ['rework', 'НА ДОРАБОТКУ'],
       ['slag', 'Шлак'],
     ].map(([id, label]) => `<button type="button" data-move="${id}">${label}</button>`).join('');
     const improves = improvesLine(idea);
@@ -518,6 +575,18 @@
     }
   }
 
+  function browse(step) {
+    if (!browseIds.length) return;
+    const current = browseIds.indexOf(window.GorniloLiveIdea && window.GorniloLiveIdea.id);
+    const index = current < 0 ? 0 : (current + step + browseIds.length) % browseIds.length;
+    const idea = allIdeas().find((item) => item.id === browseIds[index]);
+    if (!idea) return;
+    selectedId = idea.id;
+    window.GorniloLiveIdea = idea;
+    paintCard();
+    openLivePitch();
+  }
+
   function bindWork(root) {
     const save = root.querySelector('[data-save]');
     if (save) save.onclick = () => saveWork(save.getAttribute('data-save'), root).catch((error) => showToast(`Ошибка. ${error.message}`, 'bad'));
@@ -538,9 +607,16 @@
     }
     node.hidden = false;
     node.className = 'gx-pg on';
-    node.innerHTML = `<div class="pg-in"><button type="button" class="pg-x" aria-label="Закрыть питч">✕</button><div class="pg-h"><span class="pg-tag">ПИТЧ ИДЕИ</span><h3>${esc(idea ? idea.title : '')}</h3></div>${renderPitch(idea)}<div id="g-work">${workForm(idea)}</div><div class="pg-b"><button type="button" class="pg-x2">Закрыть</button></div></div>`;
+    const here = browseIds.indexOf(idea && idea.id);
+    const nav = here >= 0 && browseIds.length > 1
+      ? `<button type="button" data-browse="-1">← предыдущая</button><button type="button" data-browse="1">следующая →</button>`
+      : '';
+    node.innerHTML = `<div class="pg-in"><button type="button" class="pg-x" aria-label="Закрыть питч">✕</button><div class="pg-h"><span class="pg-tag">ПИТЧ ИДЕИ</span><h3>${esc(idea ? idea.title : '')}</h3></div>${renderPitch(idea)}<div id="g-work">${workForm(idea)}</div><div class="pg-b">${nav}<button type="button" class="pg-x2">Закрыть</button></div></div>`;
     node.querySelectorAll('.pg-x, .pg-x2').forEach((button) => {
       button.onclick = () => { node.remove(); };
+    });
+    node.querySelectorAll('[data-browse]').forEach((button) => {
+      button.onclick = () => browse(Number(button.getAttribute('data-browse')));
     });
     const work = node.querySelector('#g-work');
     if (work) bindWork(work);
@@ -553,7 +629,7 @@
     'Открой идею в любой папке. Правь текст, напиши комментарий, перенеси в другую папку или верни из Шлака. Сохраняется сразу.',
     'Готовые — сильная законченная идея, самостоятельный проект.',
     'Пазлы — сильная идея, которая реально улучшает готовые проекты/идеи (технология, функция), сама по себе не реализуется.',
-    'На доработку — сильная, но требует улучшений/новых идей/корректировок.',
+    'НА ДОРАБОТКУ — сильные идеи, которым нужны улучшения или новые идеи.',
     'Отложено — хорошие, но сейчас не до них, выбросить жалко.',
     'Шлак — не подходит ни под один критерий, бесполезная.',
     'Выключи Горнило, когда хватит. Если три цикла подряд сломаются, оно выключится само и напишет почему.',
@@ -614,45 +690,138 @@
     }
   }
 
+  let sortByScore = false;
+  let browseIds = [];
+  let listContext = null;
+
+  function ideaTime(idea) {
+    return Date.parse((idea && (idea.updatedAt || idea.createdAt)) || '') || 0;
+  }
+
+  function scoreAvg(idea) {
+    const scores = idea && idea.scores;
+    if (!scores || typeof scores !== 'object') return null;
+    const nums = Object.values(scores).map(Number).filter((value) => Number.isFinite(value));
+    if (!nums.length) return null;
+    return nums.reduce((sum, value) => sum + value, 0) / nums.length;
+  }
+
+  function sortIdeas(ideas) {
+    const copy = ideas.slice();
+    copy.sort((left, right) => {
+      if (sortByScore) {
+        const leftScore = scoreAvg(left);
+        const rightScore = scoreAvg(right);
+        if (leftScore == null && rightScore == null) return ideaTime(right) - ideaTime(left);
+        if (leftScore == null) return 1;
+        if (rightScore == null) return -1;
+        if (rightScore !== leftScore) return rightScore - leftScore;
+      }
+      return ideaTime(right) - ideaTime(left);
+    });
+    return copy;
+  }
+
+  function projectChips(idea) {
+    const parts = String((idea && idea.projects) || '').split(/[,;•\n]| · /).map((item) => item.trim()).filter(Boolean).slice(0, 4);
+    if (!parts.length) return '<span class="g-chip">проект не указан</span>';
+    return parts.map((item) => `<span class="g-chip">${esc(item)}</span>`).join('');
+  }
+
+  function mskLabel(idea) {
+    const stamp = mskStamp(idea.updatedAt || idea.createdAt);
+    const [year, month, day] = stamp.day.split('-');
+    return `${day}.${month}.${year} ${stamp.clock} МСК`;
+  }
+
   function openDialog(html) {
     const dlg = $('dlg');
     if (!dlg) return;
     dlg.innerHTML = `${html}<div class="it-b"><button type="button" id="dlg-x">Закрыть</button></div>`;
-    dlg.classList.add('on');
+    dlg.classList.add('on', 'wide');
     const close = $('dlg-x');
     if (close) close.onclick = () => dlg.classList.remove('on');
   }
 
-  function ideaLines(ideas) {
-    return ideas.length
-      ? `<ol>${ideas.map((idea) => `<li data-live-id="${esc(idea.id)}"><b>${esc(idea.title)}</b>${idea.decidedBy === 'brain' ? '<small> · разложил мозг</small>' : ''}${idea.reason ? `<small> · ${esc(idea.reason)}</small>` : ''}</li>`).join('')}</ol>`
-      : '<p>Пусто.</p>';
+  function ideaCards(ideas, kind) {
+    const sorted = sortIdeas(ideas);
+    browseIds = sorted.map((idea) => idea.id);
+    if (!sorted.length) return '<p>Пусто.</p>';
+    const rows = sorted.map((idea, index) => {
+      const avg = scoreAvg(idea);
+      const extra = kind === 'puzzle' ? improvesLine(idea) : kind === 'rework' ? (idea.missing || '') : kind === 'slag' ? (idea.reason || '') : '';
+      const extraLabel = kind === 'puzzle' ? 'улучшает' : kind === 'rework' ? 'не хватает' : kind === 'slag' ? 'причина' : '';
+      return `<button type="button" class="g-card" data-live-id="${esc(idea.id)}"><span class="g-num">${index + 1}</span><span class="g-body"><b>${esc(idea.title)}</b><span class="g-ess">${esc(idea.essence || 'нет сути')}</span><span class="g-chips">${projectChips(idea)}</span>${extra ? `<span class="g-extra">${extraLabel}: ${esc(extra)}</span>` : ''}<span class="g-meta">${avg == null ? 'нет оценки' : `оценка ${avg.toFixed(1)}`} · ${esc(SRC_NAME[sourceOf(idea)] || 'источник не указан')} · ${mskLabel(idea)}</span></span></button>`;
+    }).join('');
+    return `<div class="g-sort"><button type="button" data-sort="new" class="${sortByScore ? '' : 'on'}">новые сверху</button><button type="button" data-sort="score" class="${sortByScore ? 'on' : ''}">по оценке</button></div>${rows}`;
+  }
+
+  function openList(title, ideas, kind) {
+    listContext = { title, ideas: ideas.slice(), kind };
+    openDialog(`<h4>${esc(title)} · ${ideas.length}</h4><p class="g-hint">${esc(FOLDER_HINT[kind] || '')}</p>${ideaCards(ideas, kind)}`);
   }
 
   function showFolder(index) {
+    const keys = ['queue', 'ready', 'puzzle', 'later'];
     const groups = [list(state.queue), list(folders().ready), list(folders().puzzle), list(folders().later)];
-    const ideas = groups[index] || [];
-    openDialog(`<h4>${FOLD_NAME[index] || 'ПАПКА'} · ${ideas.length}</h4>${ideaLines(ideas)}`);
+    openList(FOLD_NAME[index] || 'ПАПКА', groups[index] || [], keys[index] || 'queue');
   }
 
   function showQueue() {
-    const ideas = list(state.queue);
-    openDialog(`<h4>ВСЯ ОЧЕРЕДЬ · ${ideas.length}</h4>${ideaLines(ideas)}`);
+    openList(FOLD_NAME[0], list(state.queue), 'queue');
   }
 
   function showItog() {
-    const days = dayCounts();
-    const slag = list(folders().slag).length;
-    const rework = list(folders().rework).length;
-    openDialog(`<h4>ИТОГ ДНЯ</h4><p>Дошло до папок сегодня: ${days.today}. Рекорд дня: ${days.record}. Ждут решения: ${list(state.queue).length}. Склад: ${rework}. Шлак: ${slag}.</p>`);
+    const queue = list(state && state.queue);
+    const buckets = [
+      ['ready', 'Готовые', list(folders().ready)],
+      ['puzzle', 'Пазлы', list(folders().puzzle)],
+      ['rework', 'НА ДОРАБОТКУ', list(folders().rework)],
+      ['later', 'Отложено', list(folders().later)],
+      ['slag', 'Шлак', list(folders().slag)],
+    ];
+    const today = buckets.map(([key, label, ideas]) => {
+      const rows = ideas.filter(isToday);
+      return {
+        key,
+        label,
+        rows,
+        owner: rows.filter((idea) => idea.decidedBy === 'owner').length,
+        brain: rows.filter((idea) => idea.decidedBy === 'brain').length,
+      };
+    });
+    const decided = today.reduce((sum, row) => sum + row.rows.length, 0);
+    const total = decided + queue.length;
+    const line = queue.length
+      ? `решено ${decided} из ${total} · ждут решения: ${queue.length}`
+      : `решено ${decided} из ${total} · очередь разобрана`;
+    const enabled = Boolean(state && state.settings && state.settings.enabled);
+    const stamps = list(state && state.events).map((event) => Date.parse(event.at)).filter(Number.isFinite);
+    const ago = stamps.length ? Math.max(0, Math.round((Date.now() - Math.max(...stamps)) / 60000)) : null;
+    const status = enabled
+      ? `Горнило включено — идеи идут непрерывно, последняя ${ago == null ? 'нет данных' : `${ago} мин назад`}`
+      : 'Горнило выключено';
+    const tiles = today.map((row) => `<div><b>${row.rows.length}</b><i>${row.label}</i><small>хозяин ${row.owner} · мозг ${row.brain}</small></div>`).join('');
+    const next = queue.length ? '<button type="button" id="itog-next">к следующей</button>' : '';
+    openDialog(`<h4>РАЗБОР ДНЯ · ИТОГ</h4><p id="itog-line">${esc(line)}</p><div class="it-g itog-live">${tiles}</div><p id="itog-status">${esc(status)}</p>${next}`);
+    const button = $('itog-next');
+    if (button) button.onclick = () => {
+      const idea = queue[0];
+      if (!idea) return;
+      selectedId = idea.id;
+      window.GorniloLiveIdea = idea;
+      browseIds = queue.map((item) => item.id);
+      paintCard();
+      openLivePitch();
+    };
   }
 
   window.GorniloHudHooks = window.GorniloHudHooks || {};
   window.GorniloHudHooks.openFolder = showFolder;
   window.GorniloHudHooks.openQueue = showQueue;
   window.GorniloHudHooks.openItog = showItog;
-  window.GorniloHudHooks.openStore = () => openDialog(`<h4>СКЛАД · ${list(folders().rework).length}</h4>${ideaLines(list(folders().rework))}`);
-  window.GorniloHudHooks.openSlag = () => openDialog(`<h4>ШЛАК · ${list(folders().slag).length}</h4>${ideaLines(list(folders().slag))}`);
+  window.GorniloHudHooks.openStore = () => openList('НА ДОРАБОТКУ', list(folders().rework), 'rework');
+  window.GorniloHudHooks.openSlag = () => openList('ШЛАК', list(folders().slag), 'slag');
   window.GorniloHudHooks.paintAfter = paintCard;
   window.GorniloHudHooks.pickParticle = (particle) => {
     const idea = lookupIdea(particle);
@@ -825,7 +994,7 @@
     if (!$('g-fold-style')) {
       const style = document.createElement('style');
       style.id = 'g-fold-style';
-      style.textContent = 'body.gornilo-live .gx-fold .fn{letter-spacing:.02em;white-space:normal;line-height:1.2}body.gornilo-live .gx-fold .fs,body.gornilo-live .gx-fold .fl{display:none}body.gornilo-live .gx-fold .ft{display:block;width:100%;margin-top:3px;padding:0;background:transparent;border:0;color:#d5e6ea;font:12px/1.3 "Segoe UI",sans-serif;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}';
+      style.textContent = 'body.gornilo-live .gx-fold .fn{letter-spacing:.02em;white-space:normal;line-height:1.2}body.gornilo-live .gx-fold .fs,body.gornilo-live .gx-fold .fl{display:none}body.gornilo-live .gx-fold .ft{display:block;width:100%;margin-top:3px;padding:0;background:transparent;border:0;color:#d5e6ea;font:12px/1.3 "Segoe UI",sans-serif;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.gx-dlg .g-hint{margin:0 0 8px;color:#8aa0bf;font-size:13px}.gx-dlg .g-sort{display:flex;gap:6px;margin:6px 0}.gx-dlg .g-sort button{background:transparent;color:#d5e6ea;border:1px solid rgba(80,220,210,.35)}.gx-dlg .g-sort button.on{background:#145c45;color:#d8ffe8;border-color:#4be39a}.gx-dlg .g-card{display:flex;gap:10px;width:100%;text-align:left;cursor:pointer;background:rgba(8,16,28,.72);border:1px solid rgba(80,220,210,.28);border-radius:6px;padding:8px 10px;margin:6px 0;color:#e7f6f8}.gx-dlg .g-card:hover{border-color:#3ee6d8;background:rgba(25,230,210,.1)}.gx-dlg .g-num{font:700 18px "JetBrains Mono",monospace;color:#ffd98a;min-width:1.6em}.gx-dlg .g-body{min-width:0;display:block}.gx-dlg .g-body b{display:block}.gx-dlg .g-ess{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:#c5d5df;font-size:13px;font-weight:400}.gx-dlg .g-chips{display:block;margin-top:4px}.gx-dlg .g-chip{display:inline-block;margin:2px 4px 0 0;padding:1px 6px;border:1px solid rgba(242,184,75,.5);border-radius:99px;font-size:11px;color:#ffd98a}.gx-dlg .g-extra,.gx-dlg .g-meta{display:block;margin-top:4px;font-size:12px;color:#8aa0bf;font-weight:400}body.gornilo-live #gx .gx-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;width:100%;margin-left:0;flex-wrap:wrap}body.gornilo-live #gx .gx-kpi{min-width:120px;max-width:100%;box-sizing:border-box;padding:8px 10px;overflow:hidden}body.gornilo-live #gx .gx-kpi b{display:block;font-size:22px;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}body.gornilo-live #gx .gx-kpi i{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;margin-top:4px;font-size:12px;line-height:1.25;white-space:normal;overflow:hidden;overflow-wrap:anywhere;word-break:break-word}body.gornilo-live #gx .gx-kpi .spk{display:none}.gx-dlg .itog-live{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}.gx-dlg .itog-live small{display:block;color:#8aa0bf;font-size:12px}';
       document.head.appendChild(style);
     }
     const header = document.querySelector('header.hud');
@@ -889,6 +1058,8 @@
         event.stopPropagation();
       }
     }, true);
+    const waitButton = $('bg-waitb');
+    if (waitButton) waitButton.onclick = (event) => { event.preventDefault(); showQueue(); };
     $('live-run').addEventListener('click', onRun);
     $('live-key').addEventListener('click', async () => {
       const value = window.prompt('Ключ хозяина', live.getToken() || '');
@@ -909,6 +1080,14 @@
       showQueue();
     });
     document.addEventListener('click', (event) => {
+      const sortButton = event.target.closest && event.target.closest('[data-sort]');
+      if (sortButton && listContext) {
+        event.preventDefault();
+        event.stopPropagation();
+        sortByScore = sortButton.getAttribute('data-sort') === 'score';
+        openList(listContext.title, listContext.ideas, listContext.kind);
+        return;
+      }
       const pitchButton = event.target.closest && event.target.closest('#c-pz, .pz-open');
       if (pitchButton) {
         event.preventDefault();
@@ -940,16 +1119,46 @@
     }, true);
     const seed = $('gx-seed');
     const seedBtn = $('b-seed');
+    function flySpark(text) {
+      const from = seed.getBoundingClientRect();
+      const stage = $('stage') || document.body;
+      const to = stage.getBoundingClientRect();
+      const spark = document.createElement('div');
+      spark.textContent = text.split(/\s+/).slice(0, 4).join(' ');
+      spark.style.cssText = 'position:fixed;z-index:80;left:' + from.left + 'px;top:' + from.top + 'px;padding:6px 10px;border-radius:99px;background:#ffe38a;color:#1a1203;font:700 13px sans-serif;box-shadow:0 0 18px #ffd45a;pointer-events:none;transition:transform .7s ease,opacity .7s ease';
+      document.body.appendChild(spark);
+      requestAnimationFrame(() => {
+        spark.style.transform = 'translate(' + (to.left + to.width * 0.42 - from.left) + 'px,' + (to.top + to.height * 0.48 - from.top) + 'px) scale(.7)';
+        spark.style.opacity = '0.15';
+      });
+      setTimeout(() => spark.remove(), 800);
+      if (window.GorniloHudApi && window.GorniloHudApi.spawnSeed) {
+        window.GorniloHudApi.spawnSeed({ live: 1, txt: text, fate: 'queue', src: 0, srcName: 'от хозяина', color: '#F2B84B', pin: 1, dur: 7 });
+      }
+    }
     async function throwSeed() {
       const text = seed && seed.value.trim();
-      if (!text) return;
+      if (!text || seedBtn.disabled) return;
+      seedBtn.disabled = true;
       try {
-        await live.addNote(text);
-        showToast('Принято. Зерно легло в заметки', 'ok');
+        const result = await live.addSeed(text);
+        flySpark(text);
+        const stamp = mskStamp(result.at || new Date().toISOString());
+        const off = state && state.settings && state.settings.enabled ? '' : ' Зерно в очереди, включи Горнило, чтобы оно шло дальше само.';
+        const queued = result.queued ? ' Цикл уже идёт — зерно первое в следующем.' : '';
+        showToast(`Зерно принято, ${stamp.clock} МСК.${queued}${off}`, 'ok');
         seed.value = '';
         await refresh();
+        const idea = allIdeas().find((item) => item.id === result.id);
+        if (idea) {
+          selectedId = idea.id;
+          window.GorniloLiveIdea = idea;
+          paintCard();
+        }
       } catch (error) {
-        showToast(`Ошибка. ${error.message || 'Не удалось положить зерно'}`, 'bad');
+        showToast(`Ошибка. ${error.message || 'Не удалось положить зерно'}. Текст на месте.`, 'bad');
+      } finally {
+        seedBtn.disabled = false;
       }
     }
     if (seedBtn) seedBtn.addEventListener('click', throwSeed);
