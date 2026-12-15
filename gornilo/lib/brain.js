@@ -142,7 +142,32 @@ function cleanLinks(links, allowed, warnings, title) {
   return out;
 }
 
-async function buildPackage({ store, fetchImpl }) {
+let openDelivery = null;
+
+function packageStillOpen(brain) {
+  if (!brain || !brain.cycleId) return false;
+  const at = Date.parse(brain.at);
+  return Number.isFinite(at) && Date.now() - at < 20 * 60 * 1000;
+}
+
+async function buildPackage(args) {
+  const open = args.store.read().meta && args.store.read().meta.brain;
+  if (packageStillOpen(open) && openDelivery && openDelivery.cycleId === open.cycleId && openDelivery.body) {
+    return openDelivery.body;
+  }
+  if (openDelivery && openDelivery.pending) return openDelivery.pending;
+  const pending = deliverPackage(args).then((body) => {
+    openDelivery = { cycleId: body.cycleId, body, pending: null };
+    return body;
+  }).catch((error) => {
+    openDelivery = null;
+    throw error;
+  });
+  openDelivery = { cycleId: null, body: null, pending };
+  return pending;
+}
+
+async function deliverPackage({ store, fetchImpl }) {
   const state = store.read();
   const settings = state.settings;
   const inputs = [];
@@ -217,10 +242,23 @@ async function buildPackage({ store, fetchImpl }) {
   }));
   const knownTitles = [...new Set((state.ideas || []).map((idea) => idea.title).filter(Boolean))].slice(-300);
   const focused = focusedLadder(settings);
-  const cycleId = newId();
+  const open = state.meta && state.meta.brain;
+  const openedAt = open && Date.parse(open.at);
+  const keep = Boolean(open && open.cycleId && Number.isFinite(openedAt) && Date.now() - openedAt < 20 * 60 * 1000);
+  const cycleId = keep ? open.cycleId : newId();
+  let issued = cycleId;
   const uniqueUrls = [...new Set(urls)].slice(0, 200);
   await store.update((draft) => {
-    draft.meta.brain = { cycleId, at: new Date().toISOString(), urls: uniqueUrls };
+    const still = draft.meta.brain;
+    const stillAt = still && Date.parse(still.at);
+    const stillKeep = Boolean(still && still.cycleId && Number.isFinite(stillAt) && Date.now() - stillAt < 20 * 60 * 1000);
+    if (stillKeep) {
+      draft.meta.brain = { ...still, urls: uniqueUrls };
+      issued = still.cycleId;
+    } else {
+      draft.meta.brain = { cycleId, at: new Date().toISOString(), urls: uniqueUrls };
+      issued = cycleId;
+    }
     draft.meta.requestedAt = null;
     draft.meta.thinking = false;
     draft.meta.lastWebhookAt = null;
@@ -233,7 +271,7 @@ async function buildPackage({ store, fetchImpl }) {
   return {
     ok: true,
     mode: 'external',
-    cycleId,
+    cycleId: issued,
     createdAt: new Date().toISOString(),
     diversity: settings.diversity,
     diversityLabel: diversityLabel(settings.diversity),
@@ -492,13 +530,17 @@ function pushCorrection(draft, row) {
 }
 
 function rememberCorrection(draft, idea, to, why) {
-  if (!idea || idea.decidedBy !== 'brain' || idea.status === to) return null;
+  if (!idea || idea.status === to) return null;
+  const note = clipText(why, 200);
+  const fromBrain = idea.decidedBy === 'brain';
+  const firstNote = idea.decidedBy !== 'owner' && note;
+  if (!fromBrain && !firstNote) return null;
   const row = {
     pitchId: idea.id,
     title: idea.title || '',
     from: idea.status,
     to,
-    comment: clipText(why, 200),
+    comment: note,
     at: new Date().toISOString(),
   };
   pushCorrection(draft, row);

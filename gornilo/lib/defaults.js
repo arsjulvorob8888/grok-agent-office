@@ -159,6 +159,8 @@ function sanitizeAsk(input) {
     theme: clipText(raw.theme, 400),
     task: clipText(raw.task, 400),
     question: clipText(raw.question, 400),
+    direction: clipText(raw.direction, 200),
+    picks: Array.isArray(raw.picks) ? raw.picks.map((item) => clipText(item, 200)).filter(Boolean).slice(0, 12) : [],
   };
 }
 
