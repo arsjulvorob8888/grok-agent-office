@@ -215,7 +215,7 @@ html,body{overflow-x:hidden}
 .gx .gx-chips button{font:12px/1.2 Inter,"Segoe UI",Arial,sans-serif;padding:5px 7px;min-height:26px;text-align:left}
 .gx-crumb{font:12px/1.45 "JetBrains Mono",Consolas,monospace;color:var(--g-am2);border:1px solid rgba(242,184,75,.35);background:rgba(242,184,75,.06);border-radius:4px;padding:6px 8px;margin:4px 0 8px}
 .gx-row{display:flex;gap:6px;margin:6px 0}
-.gx-row input[type=text]{flex:1;min-width:0;background:#0a1222;border:1px solid var(--g-ln);color:var(--g-tx);padding:6px 8px;border-radius:4px;font:12px Inter,Arial}
+.gx-row input[type=text],.gx-row textarea{flex:1;min-width:0;background:#0a1222;border:1px solid var(--g-ln);color:var(--g-tx);padding:6px 8px;border-radius:4px;font:12px Inter,Arial}#f-own{min-height:48px;resize:vertical;white-space:pre-wrap;line-height:1.35}
 .gx-sl{display:grid;grid-template-columns:86px 1fr 34px;align-items:center;gap:6px;font-size:12px;color:var(--g-mu);margin:3px 0}
 .gx-sl input{width:100%;accent-color:var(--g-tq)}
 .gx-sl b{font:600 12px "JetBrains Mono",monospace;color:var(--g-tx);text-align:right}
@@ -1210,7 +1210,7 @@ details.acc>.accb>.panel:first-child,details.acc>.accb>h3:first-child{margin-top
     <div id="f-choose"></div><div id="f-tags" hidden></div>
     <div class="gx-crumb" id="f-crumb">Все проекты</div>
     <div id="f-pre"></div>
-    <div class="gx-row"><input type="text" id="f-own" placeholder="Своя тема или вопрос" aria-label="Своя тема фокуса"><button type="button" id="f-own-b">Сузить</button></div><div id="f-hist"></div>
+    <div class="gx-row"><textarea id="f-own" rows="2" placeholder="Своя тема или вопрос" aria-label="Своя тема фокуса" title="Полный текст темы. Лестница сужает только вопрос, входы не трогает."></textarea><button type="button" id="f-own-b">Сузить</button></div><div id="f-hist"></div>
     <div class="gx-sl"><span>Фокус / фон</span><input type="range" id="f-share" min="50" max="100" value="80"><b id="f-share-v">80/20</b></div>
     <div class="gx-row"><button type="button" id="src-b" style="flex:1">✎ Входы: редактор</button><button type="button" id="cfg-b" style="flex:1">⇅ Экспорт / импорт</button></div><h4 style="margin-top:10px">ВЕСА ОЦЕНКИ V</h4>
     <div id="f-w"></div>

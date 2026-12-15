@@ -238,7 +238,13 @@ async function buildPackage({ store, fetchImpl }) {
     diversity: settings.diversity,
     diversityLabel: diversityLabel(settings.diversity),
     focus: settings.focus,
-    ladder: settings.ladder,
+    ladder: {
+      level: (settings.ask && settings.ask.level) || 1,
+      theme: (settings.ask && settings.ask.theme) || '',
+      task: (settings.ask && settings.ask.task) || '',
+      question: (settings.ask && settings.ask.question) || '',
+    },
+    ladderItems: settings.ladder,
     focused,
     inputs,
     loopBack,
@@ -296,7 +302,8 @@ async function applyResult({ store, body, emit, delayMs = 0 }) {
     if (verdict === 'pass' || verdict === 'queue') continue;
     const title = clipText(row.title, 140);
     const reason = clipText(row.reason, 2000);
-    const missing = clipText(row.missing, 400);
+    const written = clipText(row.missing, 400);
+    const missing = written.length >= 3 ? written : clipText(row.reason, 400);
     const improves = improvesOf(row.improves);
     if (verdict === 'slag' && reason.length < 20) {
       warnings.push(`«${title}» не в шлак: нужна полная причина.`);
@@ -434,6 +441,18 @@ async function applyResult({ store, body, emit, delayMs = 0 }) {
       if (!idea || ownerLocked(idea)) continue;
       Object.assign(idea, update.patch);
       idea.updatedAt = now;
+    }
+    const out = body.ladderOut;
+    if (out && typeof out === 'object' && !Array.isArray(out)) {
+      const ask = draft.settings.ask || { level: 1, theme: '', task: '', question: '' };
+      if (out.theme) ask.theme = clipText(out.theme, 400);
+      if (out.task) ask.task = clipText(out.task, 400);
+      if (out.question) ask.question = clipText(out.question, 400);
+      const given = Number(out.level);
+      if (Number.isInteger(given) && given >= 1 && given <= 6) ask.level = given;
+      else if (ask.question) ask.level = 6;
+      else if (ask.task) ask.level = Math.max(Number(ask.level) || 1, 5);
+      draft.settings.ask = ask;
     }
     draft.ideas.push(...created);
     if (draft.ideas.length > 500) draft.ideas.splice(0, draft.ideas.length - 500);

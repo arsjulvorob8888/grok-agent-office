@@ -165,7 +165,8 @@ test('внешний мозг: пакет, очередь, шлак, повто�
     const pack = await request(port, 'GET', '/api/brain/next', null, 'test-token');
     assert.equal(pack.status, 200);
     assert.equal(pack.json.mode, 'external');
-    assert.ok(pack.json.ladder.some((item) => item.title.includes('Мосбиржа')));
+    assert.equal(pack.json.ladder.level, 1);
+    assert.ok(pack.json.ladderItems.some((item) => item.title.includes('Мосбиржа')));
     const science = pack.json.inputs.find((item) => item.id === 'science');
     assert.ok(science.items.some((item) => item.url === 'https://example.com/alpha'));
     assert.ok(Array.isArray(pack.json.knownTitles));
@@ -552,8 +553,14 @@ test('мозг сам раскладывает папки и не перебив
     body.verdicts.push({
       title: 'Доработка без пояснения',
       verdict: 'rework',
-      reason: 'Сильная, но поле missing пустое, поэтому сервер её не кладёт.',
+      reason: 'не хватает чертежа узла',
     });
+    body.verdicts.push({
+      title: 'Доработка совсем пустая',
+      verdict: 'rework',
+      reason: 'x',
+    });
+    body.ladderOut = { task: 'Собрать чертёж узла', question: 'Какой узел нарисовать первым?' };
     body.verdicts.push({
       title: 'Хорошая мысль не на сейчас',
       verdict: 'later',
@@ -565,7 +572,8 @@ test('мозг сам раскладывает папки и не перебив
     assert.equal(posted.json.puzzle, 1);
     assert.equal(posted.json.later, 1);
     assert.ok(posted.json.warnings.some((line) => line.includes('Пазл без цели') && line.includes('улучшает')));
-    assert.ok(posted.json.warnings.some((line) => line.includes('Доработка без пояснения') && line.includes('не хватает')));
+    assert.ok(posted.json.warnings.some((line) => line.includes('Доработка совсем пустая') && line.includes('не хватает')));
+    assert.equal(posted.json.warnings.some((line) => line.includes('Доработка без пояснения')), false);
     const state = await request(port, 'GET', '/api/state');
     const ready = state.json.folders.ready.find((idea) => idea.title === 'Готовый прибор для смены');
     assert.equal(ready.decidedBy, 'brain');
@@ -576,6 +584,10 @@ test('мозг сам раскладывает папки и не перебив
     assert.equal(puzzle.decidedBy, 'brain');
     assert.equal(state.json.folders.puzzle.some((idea) => idea.title === 'Пазл без цели'), false);
     assert.equal(state.json.folders.rework.find((idea) => idea.title === 'Смена без чертежа').missing, 'нужен чертёж крепления');
+    assert.equal(state.json.folders.rework.find((idea) => idea.title === 'Доработка без пояснения').missing, 'не хватает чертежа узла');
+    assert.equal(state.json.settings.ask.task, 'Собрать чертёж узла');
+    assert.equal(state.json.settings.ask.question, 'Какой узел нарисовать первым?');
+    assert.equal(state.json.settings.ask.level, 6);
     assert.equal(state.json.folders.later.some((idea) => idea.title === 'Хорошая мысль не на сейчас'), true);
     const owned = state.json.queue[0];
     const locked = await request(port, 'POST', '/api/decisions', {
