@@ -221,6 +221,13 @@
     node.innerHTML = rows.length
       ? rows.map((event) => `<div><span class="lt">${esc(mskStamp(event.at).clock)}</span><span class="lx">${esc(event.message)}</span></div>`).join('')
       : '<div><span class="lx">журнал пуст</span></div>';
+    const last = $('g-last');
+    const fresh = rows[0];
+    if (last) {
+      last.textContent = fresh
+        ? `${mskStamp(fresh.at).clock} ${fresh.message}`
+        : 'журнал пуст';
+    }
   }
 
   function allIdeas() {
@@ -483,10 +490,153 @@
     applyScene();
   }
 
+  const LADDER_KIND = { project: 'ПРОЕКТ', topic: 'ТЕМА', problem: 'ПРОБЛЕМА', question: 'ВОПРОС', task: 'ЗАДАЧА', mini: 'МИНИ' };
+  const LADDER_FROM = { проект: 'project', тема: 'topic', проблема: 'problem', вопрос: 'question' };
+
+  function ladderSignature(items) {
+    return (items || []).map((item) => [item.id, item.title, item.kind, item.priority || 2].join('\u0001')).join('\n');
+  }
+
+  function dirToLadder(dir) {
+    if (!dir || typeof dir !== 'object') return null;
+    const title = String(dir.n || '').replace(/\s+/g, ' ').trim();
+    const id = String(dir.id || '').trim();
+    if (!title || !id) return null;
+    const kind = LADDER_FROM[String(dir.t || '').toLowerCase()] || 'topic';
+    const priority = Number(dir.pr);
+    return {
+      id: id.slice(0, 40),
+      title: title.slice(0, 200),
+      kind,
+      priority: priority === 1 || priority === 3 ? priority : 2,
+    };
+  }
+
+  let ladderMigrateChecked = false;
+
+  async function migrateLocalLadder() {
+    if (ladderMigrateChecked || !state || !live.getToken()) return;
+    let done = '';
+    try { done = localStorage.getItem('gornilo-ladder-migrated') || ''; } catch (e) { done = '1'; }
+    if (done === '1') { ladderMigrateChecked = true; return; }
+    let raw = null;
+    try { raw = JSON.parse(localStorage.getItem('gornilo-r10-nastroyki') || 'null'); } catch (e) { raw = null; }
+    const local = raw && Array.isArray(raw.dirs) ? raw.dirs.map(dirToLadder).filter(Boolean) : [];
+    if (!local.length) { ladderMigrateChecked = true; return; }
+    if (ladderSignature(local) === ladderSignature(state.settings.ladder)) {
+      try { localStorage.setItem('gornilo-ladder-migrated', '1'); } catch (e) { /* память закрыта */ }
+      ladderMigrateChecked = true;
+      return;
+    }
+    try {
+      const settings = structuredClone(state.settings);
+      settings.ladder = local;
+      await live.saveSettings(settings);
+      try { localStorage.setItem('gornilo-ladder-migrated', '1'); } catch (e) { /* память закрыта */ }
+      ladderMigrateChecked = true;
+      state = await live.state();
+      showToast('Пункты ЛС с этого браузера записаны на сервер', 'ok');
+    } catch (error) {
+      const err = $('g-ls-err');
+      if (err) err.textContent = 'не сохранено';
+      showToast(`${ownerHint(error)} Список на сервере не изменён.`, 'bad');
+    }
+  }
+
+  function paintLadderList() {
+    const node = $('ls-list');
+    if (!node || !state) return;
+    if (node.querySelector('#g-ls-form')) return;
+    const items = (state.settings && state.settings.ladder) || [];
+    const rows = items.map((item, index) => `<div class="ls-i"><em class="t">${esc(LADDER_KIND[item.kind] || 'ТЕМА')}</em><span class="ls-n">${esc(item.title)}</span><span class="pr">P${item.priority || 2}</span><button type="button" class="ls-e" data-ls-edit="${index}" title="Изменить пункт ЛС">✎</button></div>`).join('');
+    node.innerHTML = `<div class="ls-cap"><b>ЛС</b> — что решаем. Список на сервере. Входы не сужаются.</div><div class="ls-h">ПУНКТЫ ЛС <small>проекты · проблемы · вопросы · темы</small><button type="button" data-ls-add="1">＋ пункт</button></div>${rows}<p id="g-ls-err"></p>`;
+  }
+
+  function openLadderForm(index) {
+    const node = $('ls-list');
+    if (!node || !state) return;
+    const items = (state.settings.ladder || []).slice();
+    const item = index >= 0 ? items[index] : { id: '', title: '', kind: 'topic', priority: 2 };
+    const options = ['project', 'topic', 'problem', 'question'].map((kind) => `<option value="${kind}" ${item.kind === kind ? 'selected' : ''}>${LADDER_KIND[kind]}</option>`).join('');
+    const priorities = [1, 2, 3].map((value) => `<option value="${value}" ${Number(item.priority || 2) === value ? 'selected' : ''}>P${value}${value === 1 ? ' — больше идей' : value === 3 ? ' — меньше идей' : ''}</option>`).join('');
+    const old = $('g-ls-form');
+    if (old) old.remove();
+    const form = document.createElement('div');
+    form.id = 'g-ls-form';
+    form.innerHTML = `<label>Название<input id="g-ls-title" value="${esc(item.title || '')}"></label><label>Тип<select id="g-ls-kind">${options}</select></label><label>Приоритет<select id="g-ls-pr">${priorities}</select></label><p><button type="button" id="g-ls-ok">Сохранить</button>${index >= 0 ? '<button type="button" id="g-ls-del">Удалить</button>' : ''}<button type="button" id="g-ls-no">Отмена</button></p><p id="g-ls-err"></p>`;
+    node.prepend(form);
+    const title = $('g-ls-title');
+    if (title) title.focus();
+    $('g-ls-no').onclick = () => { form.remove(); paintLadderList(); };
+    $('g-ls-ok').onclick = () => {
+      const nextTitle = title.value.replace(/\s+/g, ' ').trim();
+      if (!nextTitle) {
+        $('g-ls-err').textContent = 'не сохранено';
+        return;
+      }
+      const next = items.slice();
+      const row = {
+        id: item.id || `ls_${Date.now().toString(36)}`,
+        title: nextTitle,
+        kind: $('g-ls-kind').value,
+        priority: Number($('g-ls-pr').value),
+      };
+      if (index >= 0) next[index] = row;
+      else next.push(row);
+      saveLadder(next);
+    };
+    const del = $('g-ls-del');
+    if (del) del.onclick = () => saveLadder(items.filter((_, at) => at !== index));
+  }
+
+  async function saveLadder(next) {
+    if (!state) return;
+    const err = $('g-ls-err');
+    try {
+      const settings = structuredClone(state.settings);
+      settings.ladder = next;
+      await live.saveSettings(settings);
+      state = await live.state();
+      const form = $('g-ls-form');
+      if (form) form.remove();
+      paintLadderList();
+      showToast('Пункты ЛС сохранены', 'ok');
+    } catch (error) {
+      if (err) err.textContent = 'не сохранено';
+      showToast(`${ownerHint(error)} не сохранено`, 'bad');
+    }
+  }
+
+  function bindLadder() {
+    if (!$('g-ls-style')) {
+      const style = document.createElement('style');
+      style.id = 'g-ls-style';
+      style.textContent = '#ls-list #g-ls-form{margin:8px 0;padding:8px;border:1px solid #19B8AA;background:#f4fbfb;color:#10222b}#ls-list #g-ls-form label{display:block;margin-top:6px;font-weight:700}#ls-list #g-ls-form input,#ls-list #g-ls-form select{display:block;width:100%;margin-top:4px;min-height:36px}#g-ls-err{color:#c0392b;font-weight:700;min-height:1.2em;margin:6px 0}';
+      document.head.appendChild(style);
+    }
+    const node = $('ls-list');
+    if (!node || node.dataset.liveLadder) return;
+    node.dataset.liveLadder = '1';
+    node.addEventListener('click', (event) => {
+      const button = event.target.closest && event.target.closest('button');
+      if (!button) return;
+      if (button.hasAttribute('data-ls-add')) {
+        event.preventDefault();
+        event.stopPropagation();
+        openLadderForm(-1);
+      } else if (button.hasAttribute('data-ls-edit')) {
+        event.preventDefault();
+        event.stopPropagation();
+        openLadderForm(Number(button.getAttribute('data-ls-edit')));
+      }
+    });
+  }
+
   function paint() {
     if (!state) return;
     paintCounters();
     paintFolds();
+    placeFolds();
     paintQueue();
     paintJournal();
     paintCard();
@@ -495,6 +645,8 @@
     paintSwitch();
     paintKpis();
     paintAsk();
+    paintLadderList();
+    placeSources();
     showIdeasOnce();
   }
 
@@ -545,7 +697,7 @@
   function paintAsk() {
     const ask = currentAsk();
     const sentence = `Сейчас Горнило ищет ответ на вопрос: ${askSentence(ask)}`;
-    const pane = $('pane-f');
+    const pane = $('g-pane-spark') || $('pane-f');
     if (pane && !$('g-ask')) {
       const banner = document.createElement('p');
       banner.id = 'g-ask';
@@ -553,14 +705,8 @@
     }
     const banner = $('g-ask');
     if (banner) banner.textContent = sentence;
-    const seed = document.querySelector('.gx-seed');
-    if (seed && !$('g-ask-spark')) {
-      const near = document.createElement('p');
-      near.id = 'g-ask-spark';
-      seed.insertAdjacentElement('afterend', near);
-    }
     const near = $('g-ask-spark');
-    if (near) near.textContent = sentence;
+    if (near) near.remove();
     const lad = $('lad');
     if (!lad) return;
     const pending = ask.level >= 4 && ask.theme && !ask.task;
@@ -744,15 +890,14 @@
 
   function paintRun() {
     const run = $('live-run');
-    if (!run) return;
     const cycle = (state && state.cycle) || {};
-    if (launching) {
+    if (run && launching) {
       run.disabled = true;
       run.textContent = 'Запускаю…';
-      return;
+    } else if (run) {
+      run.disabled = Boolean(cycle.running);
+      run.textContent = 'Запустить цикл';
     }
-    run.disabled = Boolean(cycle.running);
-    run.textContent = 'Запустить цикл';
     const status = $('live-status');
     if (!status || !state) return;
     const llm = state.llm || {};
@@ -949,6 +1094,8 @@
     }
     node.hidden = false;
     node.className = 'gx-pg on';
+    const host = window.innerWidth >= 900 && $('card') ? $('card') : document.body;
+    if (node.parentElement !== host) host.appendChild(node);
     const here = browseIds.indexOf(idea && idea.id);
     const count = here >= 0 ? `${here + 1} из ${browseIds.length}` : '';
     node.innerHTML = `<div class="pg-in"><div class="pg-scroll"><button type="button" class="pg-x" aria-label="Закрыть питч">✕</button><div class="pg-h"><span class="pg-tag">ПИТЧ ИДЕИ</span><b class="pg-count">${esc(count)}</b><h3>${esc(idea ? idea.title : '')}</h3></div>${renderPitch(idea, 'read')}${workForm(idea)}</div>${dockHtml(idea)}</div>`;
@@ -1039,8 +1186,16 @@
     }
     if (wait && state) {
       const queue = list(state.queue);
-      wait.textContent = `ждут твоего решения: ${queue.length}`;
+      wait.textContent = `Ждут решения: ${queue.length}`;
       wait.dataset.id = queue[0] ? queue[0].id : '';
+      const next = $('g-next');
+      if (next) next.textContent = queue[0] ? `следующая: ${queue[0].title}` : 'следующая: нет';
+    }
+    const mini = $('g-anim-mini');
+    if (mini && state) {
+      const on = settings.enabled === true;
+      const queue = list(state.queue).length;
+      mini.textContent = `${on ? 'Горнило включено' : 'Горнило выключено'} · ${line && line.textContent ? line.textContent : 'конвейер свёрнут'} · ждут: ${queue}`;
     }
   }
 
@@ -1427,6 +1582,7 @@
 
   async function refresh() {
     state = await live.state();
+    await migrateLocalLadder();
     paint();
     buildScript();
     if (!gorniloOn()) stopReplay(true);
@@ -1453,6 +1609,173 @@
     }
   }
 
+  function placeFolds() {
+    document.querySelectorAll('#gx-ov .gx-fold, #gx-ov .gx-bin').forEach((node) => {
+      node.style.position = 'relative';
+      node.style.left = 'auto';
+      node.style.top = 'auto';
+      node.style.right = 'auto';
+      node.style.bottom = 'auto';
+      node.style.width = 'auto';
+      node.style.height = 'auto';
+    });
+  }
+
+  function placeSources() {
+    const host = $('g-pane-inputs');
+    if (!host) return;
+    document.querySelectorAll('.gx-src').forEach((node) => {
+      node.style.position = 'relative';
+      node.style.left = 'auto';
+      node.style.top = 'auto';
+      node.style.right = 'auto';
+      node.style.width = 'auto';
+      node.style.height = 'auto';
+      host.appendChild(node);
+    });
+  }
+
+  function applyWorkbench() {
+    if (document.body.dataset.ux) return;
+    document.body.dataset.ux = '1';
+    document.body.classList.add('gornilo-ux');
+    if (!$('g-ux-style')) {
+      const style = document.createElement('style');
+      style.id = 'g-ux-style';
+      style.textContent = 'html,body.gornilo-ux{height:100%;overflow:hidden}body.gornilo-ux .wrap{height:100%;display:flex;flex-direction:column;min-height:0}body.gornilo-ux #potok{flex:1;min-height:0;display:flex;flex-direction:column}body.gornilo-ux{overflow-x:hidden}body.gornilo-ux header.hud{height:auto;min-height:0;margin:0;padding:0 8px;overflow:visible}body.gornilo-ux header.hud>*:not(#g-livebar){display:none!important}body.gornilo-ux nav.topnav,body.gornilo-ux #potok>:not(#gx),body.gornilo-ux #potok~*,body.gornilo-ux section:not(#potok){display:none!important}body.gornilo-ux #g-livebar{display:flex!important;align-items:center;gap:8px;flex-wrap:wrap;min-height:56px;max-height:72px;overflow:hidden;padding:4px 0}body.gornilo-ux #g-brand{font-size:18px;letter-spacing:.04em;white-space:nowrap}body.gornilo-ux #g-livebar .stamp{position:static!important;display:inline!important;margin:0}body.gornilo-ux #g-power{min-height:40px}body.gornilo-ux #g-wait{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;background:#3a2a08;color:#ffd98a;border:1px solid #F2B84B;border-radius:8px;font-weight:800;text-decoration:none}body.gornilo-ux #g-next{color:#d5e6ea;font-size:14px;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}body.gornilo-ux #gx{display:flex;flex-direction:column;flex:1;height:auto;min-height:0;overflow:hidden}body.gornilo-ux .gx-top,body.gornilo-ux .gx-ctl,body.gornilo-ux .gx-bottom,body.gornilo-ux .gx-leg,body.gornilo-ux #log-tg,body.gornilo-ux .gx-tabs,body.gornilo-ux #tour{display:none!important;pointer-events:none!important}body.gornilo-ux .gx-main{flex:1;min-height:0;height:auto!important;display:grid!important;grid-template-columns:minmax(260px,var(--split,45%)) 8px minmax(280px,1fr)!important;grid-template-rows:35vh auto minmax(0,1fr)}body.gornilo-ux #stage{grid-column:1/-1;grid-row:1;height:100%!important;min-height:0;position:relative;overflow:hidden!important}body.gornilo-ux #gx-ov>:not(.gx-fold):not(.gx-bin):not(#g-archive){display:none!important}body.gornilo-ux #toast{display:none!important}body.gornilo-ux #g-anim-toggle{position:absolute;z-index:6;right:8px;top:8px;min-height:32px}body.gornilo-ux #g-anim-mini{display:none}body.gornilo-ux.gornilo-anim-shut .gx-main{grid-template-rows:56px auto minmax(0,1fr)}body.gornilo-ux.gornilo-anim-shut #cv,body.gornilo-ux.gornilo-anim-shut #wires{visibility:hidden}body.gornilo-ux.gornilo-anim-shut #g-anim-mini{display:flex;align-items:center;height:56px;padding:0 12px;color:#ffd98a}body.gornilo-ux #gx-ov{grid-column:1/-1;grid-row:2;position:relative!important;inset:auto!important;top:auto!important;display:flex!important;flex-wrap:wrap;gap:6px;height:auto!important;max-height:96px;overflow:hidden;min-height:52px;padding:6px 8px;background:#0c121c;z-index:1}body.gornilo-ux #pult{z-index:2}body.gornilo-ux #gx-ov .gx-fold,body.gornilo-ux #gx-ov .gx-bin,body.gornilo-ux #gx-ov #g-archive{position:relative!important;left:auto!important;top:auto!important;right:auto!important;bottom:auto!important;width:auto!important;height:auto!important;flex:1 1 120px;min-height:44px}body.gornilo-ux #pult{grid-column:1;grid-row:3;overflow:auto;min-height:0;height:auto!important}body.gornilo-ux #g-split-h{grid-column:2;grid-row:3;cursor:col-resize;background:#1a2a33}body.gornilo-ux #card{grid-column:3;grid-row:3;position:relative;overflow:hidden;min-height:0;height:auto!important}body.gornilo-ux #g-tabs{display:flex;flex-wrap:wrap;gap:4px;position:sticky;top:0;z-index:3;padding:6px;background:#0c121c}body.gornilo-ux #g-tabs button{min-height:36px;padding:6px 10px;border-radius:6px;background:transparent;color:#d5e6ea;border:1px solid #355}body.gornilo-ux #g-tabs button.on{background:#145c45;color:#d8ffe8;border-color:#4be39a}body.gornilo-ux .g-pane{display:none}body.gornilo-ux .g-pane.on{display:block}body.gornilo-ux #g-pane-ladder #ls-list{display:grid;grid-template-columns:1fr 1fr;gap:6px}body.gornilo-ux #g-pane-ladder .ls-cap,body.gornilo-ux #g-pane-ladder .ls-h,body.gornilo-ux #g-pane-ladder #g-ls-form,body.gornilo-ux #g-pane-ladder #g-ls-err{grid-column:1/-1}body.gornilo-ux #g-pane-itog .gx-big,body.gornilo-ux #g-pane-itog .gx-kpis{position:static!important;display:grid!important;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;width:100%;height:auto!important}body.gornilo-ux #g-pane-itog .gx-kpi,body.gornilo-ux #g-pane-itog .gx-big>*{position:static!important;transform:none!important;flex:none;min-width:0;max-width:none;width:auto!important;height:auto!important}body.gornilo-ux .spk{display:none!important}body.gornilo-ux #g-pane-inputs .gx-src{position:relative!important;display:flex!important;min-height:44px;margin:4px 0;left:auto!important;top:auto!important;width:auto!important}body.gornilo-ux #g-foot{display:flex;align-items:center;gap:8px;min-height:36px;padding:0 10px;border-top:1px solid #1a2a33;background:#0c121c}body.gornilo-ux #g-last{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#d5e6ea;font-size:13px}body.gornilo-ux #g-journal{min-height:32px}body.gornilo-ux #g-journal-box{position:fixed;left:12px;right:12px;bottom:48px;z-index:30;max-height:70vh;overflow:auto;background:#0c121c;border:1px solid #ffd98a;padding:12px}body.gornilo-ux #g-journal-box[hidden]{display:none!important}body.gornilo-ux #card>#gx-pg.on{position:absolute;inset:0;z-index:7;padding:8px;background:rgba(2,6,14,.55)}body.gornilo-ux #card>#gx-pg .pg-in{width:100%;max-height:100%;margin:0}body.gornilo-ux #dlg.on{position:absolute;inset:0;left:0;top:0;transform:none;z-index:6;width:auto;max-width:none;max-height:100%;overflow:auto}body.gornilo-ux #gx-bd{display:none!important}@media (max-width:900px){body.gornilo-ux{overflow:auto}body.gornilo-ux #gx{height:auto;min-height:100vh;overflow:visible}body.gornilo-ux .gx-main{display:flex!important;flex-direction:column;overflow:visible}body.gornilo-ux #stage{height:56px!important;order:1}body.gornilo-ux #gx-ov{order:2}body.gornilo-ux #pult{order:3;max-height:none}body.gornilo-ux #card{order:4;min-height:70vh}body.gornilo-ux #g-split-h{display:none}body.gornilo-ux #g-pane-ladder #ls-list{grid-template-columns:1fr}body.gornilo-ux #gx-pg.on,body.gornilo-ux #dlg.on{position:fixed;inset:0;width:auto}body.gornilo-ux #gx-bd.on{display:block!important}}';
+      document.head.appendChild(style);
+    }
+    const narrow = window.innerWidth < 900;
+    let anim = '';
+    try { anim = localStorage.getItem('gornilo-anim') || ''; } catch (e) { anim = ''; }
+    if (!anim) anim = narrow ? 'shut' : 'open';
+    document.body.classList.toggle('gornilo-anim-shut', anim === 'shut');
+    const gx = $('gx');
+    const stage = $('stage');
+    const ov = $('gx-ov');
+    const pult = $('pult');
+    const main = document.querySelector('#gx .gx-main');
+    if (!gx || !stage || !pult || !main) return;
+    const tabs = document.createElement('div');
+    tabs.id = 'g-tabs';
+    tabs.innerHTML = '<button type="button" data-tab="spark" class="on">Искра</button><button type="button" data-tab="ladder">Лестница и пункты ЛС</button><button type="button" data-tab="inputs">Входы</button><button type="button" data-tab="itog">Итог дня</button>';
+    pult.prepend(tabs);
+    const spark = document.createElement('div');
+    spark.id = 'g-pane-spark';
+    spark.className = 'g-pane on';
+    const ladder = document.createElement('div');
+    ladder.id = 'g-pane-ladder';
+    ladder.className = 'g-pane';
+    const inputs = document.createElement('div');
+    inputs.id = 'g-pane-inputs';
+    inputs.className = 'g-pane';
+    const itog = document.createElement('div');
+    itog.id = 'g-pane-itog';
+    itog.className = 'g-pane';
+    pult.append(spark, ladder, inputs, itog);
+    const seed = document.querySelector('.gx-seed');
+    const paneS = $('pane-s');
+    const paneF = $('pane-f');
+    if (seed) spark.appendChild(seed);
+    if (paneS) { paneS.hidden = false; spark.appendChild(paneS); }
+    if (paneF) ladder.appendChild(paneF);
+    const big = document.querySelector('.gx-big');
+    const kpis = document.querySelector('.gx-kpis');
+    if (big) itog.appendChild(big);
+    if (kpis) itog.appendChild(kpis);
+    const power = $('g-power');
+    const bar = power && power.parentElement;
+    if (bar && !$('g-brand')) {
+      const brand = document.createElement('strong');
+      brand.id = 'g-brand';
+      brand.textContent = 'Горнило';
+      bar.prepend(brand);
+    }
+    const stamp = document.querySelector('header.hud .stamp');
+    if (stamp && bar) bar.appendChild(stamp);
+    const itogBtn = $('b-itog');
+    if (itogBtn && bar) bar.appendChild(itogBtn);
+    const wait = $('g-wait');
+    if (wait && !$('g-next')) {
+      const next = document.createElement('span');
+      next.id = 'g-next';
+      next.textContent = 'следующая: нет';
+      wait.after(next);
+    }
+    if (ov) stage.after(ov);
+    const card = $('card');
+    const dlg = $('dlg');
+    if (card && dlg) card.appendChild(dlg);
+    const handle = document.createElement('div');
+    handle.id = 'g-split-h';
+    handle.title = 'Потяните, чтобы изменить ширину панелей';
+    main.appendChild(handle);
+    let split = 45;
+    try { split = Number(localStorage.getItem('gornilo-split')) || 45; } catch (e) { split = 45; }
+    split = Math.min(70, Math.max(30, split));
+    main.style.setProperty('--split', `${split}%`);
+    handle.addEventListener('pointerdown', (event) => {
+      if (window.innerWidth < 900) return;
+      event.preventDefault();
+      const move = (ev) => {
+        const rect = main.getBoundingClientRect();
+        const pct = Math.min(70, Math.max(30, ((ev.clientX - rect.left) / rect.width) * 100));
+        main.style.setProperty('--split', `${pct.toFixed(1)}%`);
+        try { localStorage.setItem('gornilo-split', String(Math.round(pct))); } catch (e) { /* память закрыта */ }
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    });
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.id = 'g-anim-toggle';
+    toggle.textContent = anim === 'shut' ? 'развернуть конвейер' : 'свернуть';
+    const mini = document.createElement('div');
+    mini.id = 'g-anim-mini';
+    stage.prepend(mini);
+    stage.prepend(toggle);
+    toggle.onclick = () => {
+      const shut = !document.body.classList.contains('gornilo-anim-shut');
+      document.body.classList.toggle('gornilo-anim-shut', shut);
+      toggle.textContent = shut ? 'развернуть конвейер' : 'свернуть';
+      try { localStorage.setItem('gornilo-anim', shut ? 'shut' : 'open'); } catch (e) { /* память закрыта */ }
+      if (typeof layout === 'function') layout();
+    };
+    tabs.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-tab]');
+      if (!button) return;
+      const name = button.getAttribute('data-tab');
+      tabs.querySelectorAll('button').forEach((item) => item.classList.toggle('on', item === button));
+      spark.classList.toggle('on', name === 'spark');
+      ladder.classList.toggle('on', name === 'ladder');
+      inputs.classList.toggle('on', name === 'inputs');
+      itog.classList.toggle('on', name === 'itog');
+      try { localStorage.setItem('gornilo-tab', name); } catch (e) { /* память закрыта */ }
+    });
+    const foot = document.createElement('div');
+    foot.id = 'g-foot';
+    foot.innerHTML = '<span id="g-last">журнал пуст</span><button type="button" id="g-journal">Журнал</button>';
+    gx.appendChild(foot);
+    const box = document.createElement('div');
+    box.id = 'g-journal-box';
+    box.hidden = true;
+    const time = document.querySelector('.gx-time');
+    const log = $('log');
+    if (time) box.appendChild(time);
+    if (log) box.appendChild(log);
+    gx.appendChild(box);
+    $('g-journal').onclick = () => { box.hidden = !box.hidden; };
+    const archive = $('g-archive');
+    if (archive && ov) ov.appendChild(archive);
+    placeSources();
+    if (typeof layout === 'function') layout();
+    window.addEventListener('resize', () => { if (typeof layout === 'function') layout(); });
+  }
+
   function mount() {
     if (!$('g-fold-style')) {
       const style = document.createElement('style');
@@ -1469,6 +1792,7 @@
     const header = document.querySelector('header.hud');
     if (header && !$('live-run')) {
       const bar = document.createElement('div');
+      bar.id = 'g-livebar';
       bar.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px';
       bar.innerHTML = '<button type="button" id="g-archive" style="background:transparent;color:#8aa0bf;border:1px solid rgba(138,160,191,.45)">Архив</button><button type="button" id="g-power" aria-pressed="false" style="font-size:18px;font-weight:800;padding:10px 16px;background:#3a2422;color:#ffb4ae;border:1px solid #ff6b5e">Горнило выключено</button><button type="button" id="g-help" aria-label="Как работать" style="width:44px;height:44px;font-size:22px;background:transparent;color:#ffb547;border:1px solid rgba(255,181,71,.6)">?</button><strong id="g-cycle" style="color:#ffd98a"></strong><a href="#gx-q" id="g-wait" style="color:#ffb547;font-weight:800">ждут твоего решения: 0</a><button type="button" id="live-key" style="background:transparent;color:#3ee6d8;border:1px solid rgba(80,220,210,.4)">Ключ</button><a href="/simple">Простой вид</a><a href="/theory">Теория</a><span id="live-status" style="color:#8fb0b4"></span>';
       header.appendChild(bar);
@@ -1683,10 +2007,12 @@
       const why = ($('live-why') || {}).value || '';
       live.decide(idea.id, decision, comment, why).then(refresh).catch((error) => showToast(`Ошибка. ${error.message}`, 'bad'));
     };
+    applyWorkbench();
   }
 
   mount();
   bindNarrow();
+  bindLadder();
   const ladNode = $('lad');
   if (ladNode) {
     new MutationObserver(() => {

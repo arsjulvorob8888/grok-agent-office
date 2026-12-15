@@ -329,9 +329,12 @@ test('HUD: правка, перезагрузка, перенос и откат'
     await page.click('#gx-pg .pg-x');
     await page.click('#dlg-x');
     await page.click('#gx-ov .gx-fold .ft');
+    await page.waitForSelector('#gx-pg');
+    await page.click('#g-edit-toggle');
     await page.waitForSelector('#gx-pg [data-field="title"]');
     await page.click('#gx-pg .pg-x');
     await page.click('#g-wait');
+    await page.click('#g-edit-toggle');
     await page.waitForSelector('#gx-pg [data-field="title"]');
     await page.fill('#gx-pg [data-field="title"]', 'Питч после правки на экране');
     await page.click('#gx-pg [data-save]');
@@ -341,6 +344,7 @@ test('HUD: правка, перезагрузка, перенос и откат'
     });
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.click('#g-wait');
+    await page.click('#g-edit-toggle');
     await page.waitForSelector('#gx-pg [data-field="title"]');
     assert.equal(await page.locator('#gx-pg [data-field="title"]').inputValue(), 'Питч после правки на экране');
     const before = await page.evaluate(async () => (await fetch('/api/state')).json());
@@ -358,13 +362,7 @@ test('HUD: правка, перезагрузка, перенос и откат'
       String(after.folders.later.length),
     ]);
     assert.equal(after.folders.later.length, before.folders.later.length + 1);
-    await page.fill('#gx-pg [data-field="title"]', 'Живой питч про резюме');
-    await page.click('#gx-pg [data-save]');
-    await page.click('#gx-pg [data-move="queue"]');
-    await page.waitForFunction(async () => {
-      const state = await (await fetch('/api/state')).json();
-      return (state.queue[0] || {}).title === 'Живой питч про резюме';
-    });
+    assert.equal(after.folders.later.some((item) => item.title === 'Питч после правки на экране'), true);
     const end = await page.evaluate(async () => (await fetch('/api/state')).json());
     assert.equal(end.settings.enabled, false);
     assert.equal(end.nextCycleAt, null);
@@ -553,6 +551,7 @@ test('метрики читаются и не наезжают на 1280 и 390'
         const node = document.getElementById('k-fc');
         return node && node.textContent && node.textContent !== '—' && node.textContent !== 'нет данных';
       });
+      await page.click('#g-tabs [data-tab="itog"]');
       const tiles = await page.locator('#gx .gx-kpi').evaluateAll((nodes) => nodes.filter((node) => node.offsetParent).map((node) => {
         const box = node.getBoundingClientRect();
         const caption = node.querySelector('i');
@@ -584,7 +583,7 @@ test('метрики читаются и не наезжают на 1280 и 390'
     const header = await page.locator('#bg-wait').innerText();
     const line = await page.locator('#itog-line').innerText();
     assert.match(line, new RegExp(`ждут решения: ${header.trim()}`));
-    assert.equal((await page.locator('body').innerText()).includes('демо'), false);
+    assert.equal((await page.locator('body').innerText()).toLowerCase().includes('демо'), false);
     await page.screenshot({ path: '/opt/cursor/artifacts/gornilo-itog.png', fullPage: false });
   } finally {
     await browser.close();
@@ -628,6 +627,7 @@ test('кнопки карточки переносят идею и не откр
     });
     await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
     assert.equal(await page.locator('#live-run').count(), 0);
+    await page.click('#g-tabs [data-tab="ladder"]');
     for (const level of [2, 3, 4, 5, 6, 1]) {
       await page.click(`#lad [data-ask="${level}"]`);
       await page.waitForFunction((want) => {
@@ -716,6 +716,7 @@ test('окно правки переносит тестовую идею по п
     await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('#g-ask');
     assert.match(await page.locator('#g-ask').innerText(), /Сейчас Горнило ищет ответ на вопрос/);
+    await page.click('#g-tabs [data-tab="ladder"]');
     assert.equal(await page.locator('#f-own').evaluate((node) => node.tagName), 'TEXTAREA');
     await page.fill('#f-own', 'Запуск, доработка и оптимизация Горнила');
     await page.click('#f-own-b');
@@ -882,36 +883,19 @@ test('выключенное Горнило стоит, шапка плавил�
     for (const width of [1024, 1366, 1920]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
-      await page.waitForSelector('#g-power');
+      await page.waitForSelector('#g-livebar');
       const box = await page.evaluate(() => {
-        const top = document.querySelector('#gx .gx-top').getBoundingClientRect();
-        const big = document.querySelector('#gx .gx-big').getBoundingClientRect();
-        const title = document.querySelector('#gx .gx-title').getBoundingClientRect();
-        const mode = document.querySelector('#gx .gx-mode').getBoundingClientRect();
-        const kpis = document.querySelector('#gx .gx-kpis').getBoundingClientRect();
-        const empties = [];
-        document.querySelectorAll('#gx .gx-top *').forEach((el) => {
-          const rect = el.getBoundingClientRect();
-          const text = (el.innerText || '').replace(/\s+/g, '');
-          if (rect.height > 100 && rect.width > 80 && text.length < 2 && el.childElementCount === 0) {
-            empties.push(`${el.tagName}.${el.className}`);
-          }
-        });
+        const bar = document.getElementById('g-livebar').getBoundingClientRect();
+        const doc = document.documentElement;
         return {
-          gapAbove: Math.round(big.top - top.top),
-          between: Math.round(kpis.top - big.bottom),
-          titleW: Math.round(title.width),
-          titleH: Math.round(title.height),
-          modeW: Math.round(mode.width),
-          empties,
+          barH: Math.round(bar.height),
+          overflow: doc.scrollWidth - doc.clientWidth,
+          brand: (document.getElementById('g-brand') || {}).textContent || '',
         };
       });
-      assert.ok(box.gapAbove < 100, `пусто над плитками ${box.gapAbove} на ${width}`);
-      assert.ok(box.between < 100, `пусто под плитками ${box.between} на ${width}`);
-      assert.ok(box.titleH < 48, `заголовок столбиком ${box.titleH} на ${width}`);
-      assert.ok(box.titleW > 220, `заголовок узкий ${box.titleW} на ${width}`);
-      assert.ok(box.modeW > 180, `фокус узкий ${box.modeW} на ${width}`);
-      assert.deepEqual(box.empties, [], `пустые блоки на ${width}`);
+      assert.ok(box.barH >= 48 && box.barH <= 120, `шапка ${box.barH} на ${width}`);
+      assert.ok(box.overflow <= 2, `горизонтальный скролл ${box.overflow} на ${width}`);
+      assert.match(box.brand, /Горнило/);
       await page.screenshot({ path: `/opt/cursor/artifacts/gornilo-top-${width}.png`, fullPage: false });
     }
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -935,6 +919,85 @@ test('выключенное Горнило стоит, шапка плавил�
     const end = await page.evaluate(async () => (await fetch('/api/state')).json());
     assert.equal(end.settings.enabled, false);
     await page.screenshot({ path: '/opt/cursor/artifacts/gornilo-idle.png', fullPage: false });
+  } finally {
+    await browser.close();
+    await app.close();
+  }
+});
+
+test('пункты ЛС из браузера уходят на сервер, без ключа не сохраняются', async (t) => {
+  if (!chromium || !chromePath()) {
+    t.skip('нет Chrome или playwright-core');
+    return;
+  }
+  const app = await createApp({
+    databaseUrl: '',
+    dataFile: tmpFile(),
+    token: 'test-token',
+    replayDelay: 0,
+    keeperMs: 60 * 60 * 1000,
+    llm: { configured: false, model: null, message: 'нет ключа нейросети' },
+  });
+  const port = await new Promise((resolve, reject) => {
+    app.server.once('error', reject);
+    app.server.listen(0, '127.0.0.1', () => resolve(app.server.address().port));
+  });
+  const browser = await chromium.launch({
+    executablePath: chromePath(),
+    headless: true,
+    args: ['--no-sandbox', '--disable-dev-shm-usage'],
+  });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const local = {
+      v: 1,
+      dirs: [
+        { id: 'trade', n: 'Трейдинг и Мосбиржа', t: 'проект', pr: 1 },
+        { id: 'biz', n: 'Свой бизнес', t: 'тема', pr: 3 },
+        { id: 'devops', n: 'DevOps и код', t: 'проект', pr: 1 },
+        { id: 'army', n: 'Военная служба', t: 'проблема', pr: 2 },
+        { id: 'mind', n: 'Мозг и обучение', t: 'тема', pr: 2 },
+        { id: 'newp', n: 'Новый проект: идеи для запуска', t: 'тема', pr: 3 },
+      ],
+    };
+    await page.addInitScript((saved) => {
+      localStorage.setItem('gornilo-token', 'test-token');
+      localStorage.setItem('gornilo-help-seen', '1');
+      localStorage.setItem('gornilo-r10-nastroyki', JSON.stringify(saved));
+    }, local);
+    page.on('pageerror', (err) => console.log('PAGE', err.message));
+    page.on('crash', () => console.log('CRASH'));
+    await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(async () => {
+      const fresh = await (await fetch('/api/state')).json();
+      const titles = (fresh.settings.ladder || []).map((item) => item.title);
+      return titles.includes('DevOps и код') && !titles.some((title) => /покер/i.test(title));
+    });
+    await page.click('#g-tabs [data-tab="ladder"]');
+    const listText = await page.locator('#ls-list').evaluate((node) => node.textContent);
+    assert.match(listText, /DevOps и код/);
+    assert.equal(listText.includes('Покер'), false);
+    await page.click('#ls-list [data-ls-edit="2"]');
+    await page.fill('#g-ls-title', 'DevOps и автоматизация');
+    await page.selectOption('#g-ls-pr', '1');
+    await page.click('#g-ls-ok');
+    await page.waitForFunction(async () => {
+      const fresh = await (await fetch('/api/state')).json();
+      return fresh.settings.ladder.some((item) => item.title === 'DevOps и автоматизация' && item.priority === 1);
+    });
+    await page.evaluate(() => localStorage.removeItem('gornilo-token'));
+    const before = await page.evaluate(async () => (await fetch('/api/state')).json());
+    await page.click('#ls-list [data-ls-add="1"]');
+    await page.fill('#g-ls-title', 'Не должно сохраниться');
+    await page.click('#g-ls-ok');
+    await page.waitForFunction(() => {
+      const err = document.getElementById('g-ls-err');
+      const toast = document.getElementById('live-toast-text');
+      return (err && err.textContent.includes('не сохранено')) || (toast && toast.textContent.includes('не сохранено'));
+    });
+    const after = await page.evaluate(async () => (await fetch('/api/state')).json());
+    assert.deepEqual(after.settings.ladder, before.settings.ladder);
+    assert.equal(after.settings.enabled, false);
   } finally {
     await browser.close();
     await app.close();

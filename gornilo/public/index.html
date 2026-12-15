@@ -764,10 +764,15 @@ function saveOpenInput() {
   });
 }
 function saveLadder() {
-  const ladder = [...document.querySelectorAll('[data-lt]')].map((node) => ({
-    title: node.value,
-    kind: document.querySelector(`[data-lk="${node.dataset.lt}"]`).value,
-  }));
+  const ladder = [...document.querySelectorAll('[data-lt]')].map((node) => {
+    const previous = state.settings.ladder[node.dataset.lt] || {};
+    return {
+      id: previous.id,
+      title: node.value,
+      kind: document.querySelector(`[data-lk="${node.dataset.lt}"]`).value,
+      priority: previous.priority || 2,
+    };
+  });
   guarded(async () => {
     const settings = structuredClone(state.settings);
     settings.ladder = ladder;

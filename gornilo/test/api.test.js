@@ -528,6 +528,7 @@ test('мозг сам раскладывает папки и не перебив
     body.pitches.push({
       title: 'Готовый прибор для смены',
       essence: 'Короткий прибор, который закрывает смену целиком.',
+      ladderId: 'devops',
       task: 'Смена',
       analysis: 'Разбор готов.',
       pros: 'Ясно',
@@ -914,6 +915,53 @@ test('перенос идеи мозга пишется в corrections и ухо
     assert.equal(calls[0].event, 'gornilo.cycle_requested');
     assert.equal(calls[0].corrections[0].to, 'later');
     assert.equal(calls[0].corrections[0].comment, 'не сейчас');
+  } finally {
+    await app.close();
+  }
+});
+
+test('пункт ЛС с приоритетом уходит мозгу, чужой пункт отбрасывает питч', async () => {
+  const { app, port } = await boot();
+  try {
+    const settings = (await request(port, 'GET', '/api/settings')).json.settings;
+    settings.ladder = [
+      { id: 'trade', title: 'Трейдинг и Мосбиржа', kind: 'project', priority: 1 },
+      { id: 'code', title: 'DevOps и код', kind: 'project', priority: 1 },
+      { id: 'army', title: 'Военная служба', kind: 'problem', priority: 2 },
+    ];
+    const saved = await request(port, 'PUT', '/api/settings', { settings }, 'test-token');
+    assert.equal(saved.status, 200);
+    assert.equal(saved.json.settings.ladder[0].priority, 1);
+    assert.equal(saved.json.settings.ladder[2].kind, 'problem');
+    const denied = await request(port, 'PUT', '/api/settings', { settings });
+    assert.equal(denied.status, 401);
+    const pack = await request(port, 'GET', '/api/brain/next', null, 'test-token');
+    assert.deepEqual(pack.json.ladderItems.map((item) => item.id), ['trade', 'code', 'army']);
+    assert.equal(pack.json.ladderItems[0].priority, 1);
+    assert.ok(pack.json.inputs.length >= 1);
+    const body = cycleBody(pack.json.cycleId);
+    body.pitches[0].ladderId = 'poker';
+    body.pitches.push({
+      title: 'Чужой покерный ход',
+      essence: 'Идея про винрейт, которой нет в списке хозяина.',
+      ladderId: 'poker',
+      inputs: ['science'],
+    });
+    body.pitches.push({
+      title: 'Ход по трейдингу',
+      essence: 'Правило входа, которое относится к пункту хозяина.',
+      ladderId: 'trade',
+      inputs: ['science'],
+      links: [{ title: 'Статья альфа', url: 'https://example.com/alpha' }],
+    });
+    const result = await request(port, 'POST', '/api/brain/result', body, 'test-token');
+    assert.equal(result.status, 200);
+    assert.ok(result.json.warnings.some((line) => line.includes('пункта нет в списке хозяина')));
+    const state = await request(port, 'GET', '/api/state');
+    const titles = state.json.queue.map((item) => item.title);
+    assert.equal(titles.includes('Чужой покерный ход'), false);
+    assert.equal(titles.includes('Карьерный ход из статьи'), false);
+    assert.ok(titles.includes('Ход по трейдингу'));
   } finally {
     await app.close();
   }
