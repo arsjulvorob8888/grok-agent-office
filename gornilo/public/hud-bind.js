@@ -2,7 +2,7 @@
 (function () {
   const live = window.GorniloLive && window.GorniloLive.createClient();
   if (!live) return;
-  document.body.classList.add('gornilo-live');
+  document.body.classList.add('gornilo-live', 'gornilo-ux');
   const MAP_SRC = { 0: 'notes', 1: 'science', 2: 'networks', 3: 'market' };
   const MAP_DEC = { work: 'ready', 1: 'ready', 2: 'puzzle', 3: 'later', x: 'archive' };
   const LANE = { notes: 0, science: 1, networks: 2, market: 3, literature: 4 };
@@ -185,7 +185,7 @@
       if (!FOLD_NAME[index]) return;
       const ideas = groups[index] || [];
       const key = ['queue', 'ready', 'puzzle', 'later'][index];
-      node.innerHTML = foldHtml(FOLD_NAME[index], ideas, FOLDER_HINT[key], true);
+      node.innerHTML = `<span class="fn" title="${esc(FOLDER_HINT[key])}">${['Ждут', 'Готовые', 'Пазлы', 'Отложено'][index]}</span><span class="fk">${ideas.length}</span>`;
       node.removeAttribute('title');
       node.dataset.count = String(ideas.length);
       node.dataset.liveFolder = ['queue', 'ready', 'puzzle', 'later'][index];
@@ -196,11 +196,13 @@
     const storeNode = document.querySelector('#gx-ov .gx-bin:not(.slag)');
     if (slagNode) {
       slagNode.title = FOLDER_HINT.slag;
-      slagNode.innerHTML = `<div class="bh" title="${esc(FOLDER_HINT.slag)}">ШЛАК<b>${slag.length}</b></div><ul>${slag.slice(-3).map((idea) => `<li data-live-id="${esc(idea.id)}"><span class="n">${esc(idea.title)}</span><i>${esc(idea.reason || '')}</i></li>`).join('')}</ul>`;
+      slagNode.dataset.liveFolder = 'slag';
+      slagNode.innerHTML = `<span class="fn" title="${esc(FOLDER_HINT.slag)}">Шлак</span><span class="fk">${slag.length}</span>`;
     }
     if (storeNode) {
       storeNode.title = FOLDER_HINT.rework;
-      storeNode.innerHTML = `<div class="bh" title="${esc(FOLDER_HINT.rework)}">НА ДОРАБОТКУ<b>${rework.length}</b></div><ul>${rework.slice(-3).map((idea) => `<li data-live-id="${esc(idea.id)}">${esc(idea.title)}</li>`).join('')}</ul>`;
+      storeNode.dataset.liveFolder = 'rework';
+      storeNode.innerHTML = `<span class="fn" title="${esc(FOLDER_HINT.rework)}">Доработка</span><span class="fk">${rework.length}</span>`;
     }
   }
 
@@ -649,6 +651,10 @@
     paintLadderList();
     placeSources();
     showIdeasOnce();
+    if (!listReady && $('dlg')) {
+      listReady = true;
+      showQueue();
+    }
   }
 
   const shownIdeas = new Set();
@@ -698,7 +704,7 @@
   function paintAsk() {
     const ask = currentAsk();
     const sentence = `Сейчас Горнило ищет ответ на вопрос: ${askSentence(ask)}`;
-    const pane = $('g-ask-slot') || $('g-pane-spark') || $('pane-f');
+    const pane = $('g-pane-spark') || $('pane-f');
     if (pane && !$('g-ask')) {
       const banner = document.createElement('p');
       banner.id = 'g-ask';
@@ -1014,18 +1020,20 @@
           selectedId = backIdea.id;
           window.GorniloLiveIdea = backIdea;
           paintCard();
-          openLivePitch();
+          if (listContext) openList(listContext.title, ideasOfKind(listContext.kind), listContext.kind);
+          openLivePitch(true);
         }
         showToast('Возвращено на место', 'ok');
       }, 8000);
       browseIds = rest;
       await refresh();
+      if (listContext) openList(listContext.title, ideasOfKind(listContext.kind), listContext.kind);
       const next = nextId && allIdeas().find((item) => item.id === nextId);
       if (next) {
         selectedId = next.id;
         window.GorniloLiveIdea = next;
         paintCard();
-        openLivePitch();
+        openLivePitch(true);
         return;
       }
       finishReview();
@@ -1046,7 +1054,7 @@
     selectedId = idea.id;
     window.GorniloLiveIdea = idea;
     paintCard();
-    openLivePitch();
+    openLivePitch(true);
   }
 
   function bindWork(root) {
@@ -1072,7 +1080,7 @@
     const actions = [
       ['ready', 'Готовые', '1', 'q-ready'],
       ['puzzle', 'Пазлы', '2', 'q-puzzle'],
-      ['rework', 'На доработку', '3', 'q-rework'],
+      ['rework', 'Доработка', '3', 'q-rework'],
       ['later', 'Отложено', '4', 'q-later'],
       ['slag', 'Шлак', '5', 'q-slag'],
     ];
@@ -1080,28 +1088,27 @@
       const on = idea && idea.status === id;
       return `<button type="button" class="pg-act ${cls}" data-move="${id}" aria-pressed="${on ? 'true' : 'false'}" ${on ? 'disabled' : ''}><small>${key}</small>${label}</button>`;
     }).join('');
-    return `<div class="pg-dock"><p id="g-work-msg"></p><div class="pg-acts">${buttons}<button type="button" class="pg-act q-archive" data-move="archive"><small>Del</small>Удалить</button></div><div class="pg-nav"><button type="button" data-browse="-1">← Назад</button><input id="g-dock-note" maxlength="200" placeholder="комментарий, можно пустым" aria-label="Комментарий к решению"><button type="button" data-browse="1">Следующая →</button><button type="button" id="g-edit-toggle">Править</button><button type="button" id="g-edit-save" data-save="${esc(idea ? idea.id : '')}" hidden>Сохранить</button></div></div>`;
+    return `<div class="pg-dock"><p id="g-work-msg"></p><div class="pg-acts">${buttons}<button type="button" class="pg-act q-archive" data-move="archive"><small>Del</small>Удалить</button></div><div class="pg-nav"><button type="button" data-browse="-1">← Назад</button><input id="g-dock-note" maxlength="200" placeholder="комментарий, можно пустым" aria-label="Комментарий к решению"><button type="button" data-browse="1">Следующая →</button><button type="button" id="g-edit-toggle">Править</button><button type="button" id="g-cross">Скрестить</button><button type="button" class="pz-open" id="g-pitch-jump">Питч</button><button type="button" id="g-edit-save" data-save="${esc(idea ? idea.id : '')}" hidden>Сохранить</button></div></div>`;
   }
 
-  function openLivePitch() {
+  function openLivePitch(scroll) {
     const idea = window.GorniloLiveIdea;
     if (idea) ensureBrowse(idea);
-    let node = $('gx-pg');
-    if (!node) {
-      node = document.createElement('div');
-      node.id = 'gx-pg';
-      node.className = 'gx-pg on';
-      node.setAttribute('role', 'dialog');
-      node.setAttribute('aria-label', 'Окно идеи');
-      document.body.appendChild(node);
-    }
-    node.hidden = false;
+    document.querySelectorAll('#gx-pg').forEach((old) => old.remove());
+    const node = document.createElement('div');
+    node.id = 'gx-pg';
     node.className = 'gx-pg on';
-    const host = window.innerWidth >= 900 && $('card') ? $('card') : document.body;
-    if (node.parentElement !== host) host.appendChild(node);
+    node.setAttribute('role', 'region');
+    node.setAttribute('aria-label', 'Идея');
+    const row = idea && document.querySelector(`#dlg .g-card[data-live-id="${idea.id}"]`);
+    const host = row || $('dlg') || document.body;
+    host.appendChild(node);
     const here = browseIds.indexOf(idea && idea.id);
     const count = here >= 0 ? `${here + 1} из ${browseIds.length}` : '';
-    node.innerHTML = `<div class="pg-in"><div class="pg-scroll"><button type="button" class="pg-x" aria-label="Закрыть питч">✕</button><div class="pg-h"><span class="pg-tag">ПИТЧ ИДЕИ</span><b class="pg-count">${esc(count)}</b><h3>${esc(idea ? idea.title : '')}</h3></div>${renderPitch(idea, 'read')}${workForm(idea)}</div>${dockHtml(idea)}</div>`;
+    node.innerHTML = `<div class="pg-in">${dockHtml(idea)}<div class="pg-scroll"><button type="button" class="pg-x" aria-label="Свернуть идею">✕</button><div class="pg-h"><span class="pg-tag">ПИТЧ ИДЕИ</span><b class="pg-count">${esc(count)}</b><h3>${esc(idea ? idea.title : '')}</h3></div>${renderPitch(idea, 'read')}${workForm(idea)}</div></div>`;
+    const cross = node.querySelector('#g-cross');
+    if (cross) cross.onclick = () => { const merge = $('c-merge'); if (merge) merge.click(); };
+    if (scroll && row && row.scrollIntoView) row.scrollIntoView({ behavior: 'auto', block: 'start' });
     node.querySelectorAll('.pg-x').forEach((button) => {
       button.onclick = () => { node.remove(); };
     });
@@ -1123,6 +1130,8 @@
       };
     }
     if (save) save.onclick = () => saveWork(idea && idea.id, node);
+    const dock = node.querySelector('.pg-dock');
+    if (dock) dock.style.top = `calc(100dvh - ${Math.max(dock.offsetHeight, 72)}px)`;
     scrollPitch();
   }
 
@@ -1205,6 +1214,7 @@
   let sortByScore = false;
   let browseIds = [];
   let listContext = null;
+  let listReady = false;
 
   function ideaTime(idea) {
     return Date.parse((idea && (idea.updatedAt || idea.createdAt)) || '') || 0;
@@ -1259,7 +1269,7 @@
     const actions = [
       ['ready', 'Готовые'],
       ['puzzle', 'Пазлы'],
-      ['rework', 'На доработку'],
+      ['rework', 'Доработка'],
       ['later', 'Отложено'],
       ['slag', 'Шлак'],
       ['archive', 'Удалить'],
@@ -1330,6 +1340,9 @@
     openDialog(`<h4>${esc(title)} · ${ideas.length}</h4><p class="g-hint">${esc(FOLDER_HINT[kind] || '')}</p>${ideaCards(ideas, kind)}${clear}`);
     const dlg = $('dlg');
     if (!dlg) return;
+    document.querySelectorAll('#gx-ov [data-live-folder]').forEach((node) => {
+      node.classList.toggle('on', node.dataset.liveFolder === kind);
+    });
     dlg.querySelectorAll('[data-quick]').forEach((button) => {
       button.addEventListener('click', (event) => {
         event.preventDefault();
@@ -1410,6 +1423,11 @@
     const line = queue.length
       ? `решено ${decided} из ${total} · ждут решения: ${queue.length}`
       : `решено ${decided} из ${total} · очередь разобрана`;
+    const itogHost = $('g-itog-body');
+    if (itogHost) {
+      const day = $('g-day');
+      if (day) day.open = true;
+    }
     const enabled = Boolean(state && state.settings && state.settings.enabled);
     const stamps = list(state && state.events).map((event) => Date.parse(event.at)).filter(Number.isFinite);
     const ago = stamps.length ? Math.max(0, Math.round((Date.now() - Math.max(...stamps)) / 60000)) : null;
@@ -1418,7 +1436,9 @@
       : 'Горнило выключено';
     const tiles = today.map((row) => `<div><b>${row.rows.length}</b><i>${row.label}</i><small>хозяин ${row.owner} · мозг ${row.brain}</small></div>`).join('');
     const next = queue.length ? '<button type="button" id="itog-next">к следующей</button>' : '';
-    openDialog(`<h4>РАЗБОР ДНЯ · ИТОГ</h4><p id="itog-line">${esc(line)}</p><div class="it-g itog-live">${tiles}</div><p id="itog-status">${esc(status)}</p>${next}`);
+    const itogHtml = `<h4>РАЗБОР ДНЯ · ИТОГ</h4><p id="itog-line">${esc(line)}</p><div class="it-g itog-live">${tiles}</div><p id="itog-status">${esc(status)}</p>${next}`;
+    if (itogHost) itogHost.innerHTML = itogHtml;
+    else openDialog(itogHtml);
     const button = $('itog-next');
     if (button) button.onclick = () => {
       const idea = queue[0];
@@ -1633,16 +1653,27 @@
   }
 
   function placeSources() {
-    const host = $('g-pane-inputs');
+    const host = $('g-sources');
     if (!host) return;
-    document.querySelectorAll('.gx-src').forEach((node) => {
-      node.style.position = 'relative';
-      node.style.left = 'auto';
-      node.style.top = 'auto';
-      node.style.right = 'auto';
-      node.style.width = 'auto';
-      node.style.height = 'auto';
-      host.appendChild(node);
+    const fresh = [...document.querySelectorAll('#gx-ov .gx-src')];
+    const nodes = fresh.length ? fresh : [...host.querySelectorAll('.gx-src')];
+    if (fresh.length) host.querySelectorAll('.gx-src').forEach((node) => node.remove());
+    if (!host.querySelector('h4')) host.insertAdjacentHTML('afterbegin', '<h4>Входы</h4>');
+    nodes.forEach((node) => {
+      const title = (node.getAttribute('title') || '').split(' — ')[0].replace(/демо-?/gi, '').trim();
+      const name = title.split(':')[0].trim();
+      const desc = title.includes(':') ? title.slice(title.indexOf(':') + 1).trim() : '';
+      const label = node.querySelector('.nm');
+      if (label && name) label.textContent = name;
+      let sub = node.querySelector('.sub');
+      if (!sub && desc) {
+        sub = document.createElement('span');
+        sub.className = 'sub';
+        if (label) label.after(sub);
+      }
+      if (sub) sub.textContent = desc;
+      node.hidden = false;
+      if (node.parentElement !== host) host.appendChild(node);
     });
   }
 
@@ -1653,42 +1684,26 @@
     if (!$('g-ux-style')) {
       const style = document.createElement('style');
       style.id = 'g-ux-style';
-      style.textContent = 'html,body.gornilo-ux{height:100%;overflow:hidden}body.gornilo-ux .wrap{height:100%;display:flex;flex-direction:column;min-height:0}body.gornilo-ux #potok{flex:1;min-height:0;display:flex;flex-direction:column}body.gornilo-ux{overflow-x:hidden}body.gornilo-ux header.hud{height:auto;min-height:0;margin:0;padding:0 8px;overflow:visible}body.gornilo-ux header.hud>*:not(#g-livebar){display:none!important}body.gornilo-ux nav.topnav,body.gornilo-ux #potok>:not(#gx),body.gornilo-ux #potok~*,body.gornilo-ux section:not(#potok){display:none!important}body.gornilo-ux #g-livebar{display:flex!important;align-items:center;gap:8px;flex-wrap:nowrap;height:60px;max-height:60px;overflow:hidden;padding:0}body.gornilo-ux #g-brand{font-size:18px;letter-spacing:.04em;white-space:nowrap}body.gornilo-ux #g-power{min-height:40px;flex:none}body.gornilo-ux #g-wait{display:inline-flex;align-items:center;min-height:40px;padding:0 14px;background:#3a2a08;color:#ffd98a;border:1px solid #F2B84B;border-radius:8px;font-weight:800;text-decoration:none;flex:none;white-space:nowrap}body.gornilo-ux #g-next{color:#d5e6ea;font-size:14px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}body.gornilo-ux #g-cycle{flex:none;white-space:nowrap}body.gornilo-ux #gx{display:flex;flex-direction:column;flex:1;height:auto;min-height:0;overflow:hidden}body.gornilo-ux .gx-top,body.gornilo-ux .gx-ctl,body.gornilo-ux .gx-bottom,body.gornilo-ux .gx-leg,body.gornilo-ux #log-tg,body.gornilo-ux .gx-tabs,body.gornilo-ux #tour{display:none!important;pointer-events:none!important}body.gornilo-ux .gx-main{flex:1;min-height:0;height:auto!important;display:grid!important;grid-template-columns:minmax(320px,var(--split,45%)) 8px minmax(360px,1fr)!important;grid-template-rows:32vh auto minmax(0,1fr)}body.gornilo-ux #stage{grid-column:1/-1;grid-row:1;height:100%!important;min-height:0;position:relative;overflow:hidden!important}body.gornilo-ux #gx-ov>:not(.gx-fold):not(.gx-bin):not(#g-archive){display:none!important}body.gornilo-ux #toast,body.gornilo-ux #gx-brk{display:none!important}body.gornilo-ux #card #c-ax{display:grid!important}body.gornilo-ux #card .gx-vrow.vcut{visibility:visible!important}body.gornilo-ux #g-ask-slot{flex:none;padding:0 12px;min-height:28px}body.gornilo-ux #g-ask{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}body.gornilo-ux.gornilo-anim-shut #g-idle,body.gornilo-ux.gornilo-anim-shut .gx-colh{display:none!important}body.gornilo-ux #card .gx-cfoot,body.gornilo-ux #card .gx-path,body.gornilo-ux #card .gx-hist,body.gornilo-ux #card .gx-cbtn{display:none!important}body.gornilo-ux #g-pane-ladder #lad{display:flex;gap:4px}body.gornilo-ux #g-pane-ladder #lad:before{display:none}body.gornilo-ux #g-pane-ladder #lad li{flex:1 1 0;min-height:56px}body.gornilo-ux #g-more summary{cursor:pointer;color:#8aa0bf}body.gornilo-ux #pult{display:flex;flex-direction:column}body.gornilo-ux #pult:has(#dlg.on) .g-pane,body.gornilo-ux #pult:has(#dlg.on) #g-evening{display:none!important}body.gornilo-ux #pult>#dlg.on{position:relative;inset:auto;left:auto;top:auto;transform:none;flex:1;width:auto;max-width:none;max-height:none;overflow:auto}body.gornilo-ux #g-anim-toggle{position:absolute;z-index:6;right:8px;top:8px;min-height:32px}body.gornilo-ux #g-anim-mini{display:none}body.gornilo-ux.gornilo-anim-shut .gx-main{grid-template-rows:56px auto minmax(0,1fr)}body.gornilo-ux.gornilo-anim-shut #cv,body.gornilo-ux.gornilo-anim-shut #wires{visibility:hidden}body.gornilo-ux.gornilo-anim-shut #g-anim-mini{display:flex;align-items:center;height:56px;padding:0 12px;color:#ffd98a}body.gornilo-ux #gx-ov{grid-column:1/-1;grid-row:2;position:relative!important;inset:auto!important;top:auto!important;display:flex!important;flex-wrap:wrap;gap:6px;height:auto!important;max-height:96px;overflow:hidden;min-height:52px;padding:6px 8px;background:#0c121c;z-index:1}body.gornilo-ux #pult{z-index:2}body.gornilo-ux #gx-ov .gx-fold,body.gornilo-ux #gx-ov .gx-bin,body.gornilo-ux #gx-ov #g-archive{position:relative!important;left:auto!important;top:auto!important;right:auto!important;bottom:auto!important;width:auto!important;height:auto!important;flex:1 1 120px;min-height:44px}body.gornilo-ux #pult{grid-column:1;grid-row:3;overflow:auto;min-height:0;height:auto!important}body.gornilo-ux #g-split-h{grid-column:2;grid-row:3;cursor:col-resize;background:#1a2a33}body.gornilo-ux #card{grid-column:3;grid-row:3;position:relative;overflow:hidden;min-height:0;height:auto!important}body.gornilo-ux #g-tabs{display:flex;flex-wrap:wrap;gap:4px;position:sticky;top:0;z-index:3;padding:6px;background:#0c121c}body.gornilo-ux #g-tabs button{min-height:36px;padding:6px 10px;border-radius:6px;background:transparent;color:#d5e6ea;border:1px solid #355}body.gornilo-ux #g-tabs button.on{background:#145c45;color:#d8ffe8;border-color:#4be39a}body.gornilo-ux .g-pane{display:none}body.gornilo-ux .g-pane.on{display:block}body.gornilo-ux #g-pane-ladder #ls-list{display:grid;grid-template-columns:1fr 1fr;gap:6px}body.gornilo-ux #g-pane-ladder .ls-cap,body.gornilo-ux #g-pane-ladder .ls-h,body.gornilo-ux #g-pane-ladder #g-ls-form,body.gornilo-ux #g-pane-ladder #g-ls-err{grid-column:1/-1}body.gornilo-ux #g-pane-itog .gx-big,body.gornilo-ux #g-pane-itog .gx-kpis{position:static!important;display:grid!important;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;width:100%;height:auto!important}body.gornilo-ux #g-pane-itog .gx-kpi,body.gornilo-ux #g-pane-itog .gx-big>*{position:static!important;transform:none!important;flex:none;min-width:0;max-width:none;width:auto!important;height:auto!important}body.gornilo-ux .spk{display:none!important}body.gornilo-ux #g-pane-inputs .gx-src{position:relative!important;display:flex!important;min-height:44px;margin:4px 0;left:auto!important;top:auto!important;width:auto!important}body.gornilo-ux #g-foot{display:flex;align-items:center;gap:8px;min-height:36px;padding:0 10px;border-top:1px solid #1a2a33;background:#0c121c}body.gornilo-ux #g-last{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#d5e6ea;font-size:13px}body.gornilo-ux #g-journal{min-height:32px}body.gornilo-ux #g-journal-box{position:fixed;left:12px;right:12px;bottom:48px;z-index:30;max-height:70vh;overflow:auto;background:#0c121c;border:1px solid #ffd98a;padding:12px}body.gornilo-ux #g-journal-box[hidden]{display:none!important}body.gornilo-ux #card>#gx-pg.on{position:absolute;inset:0;z-index:7;padding:8px;background:rgba(2,6,14,.55)}body.gornilo-ux #card>#gx-pg .pg-in{width:100%;max-height:100%;margin:0}body.gornilo-ux #dlg.on{position:relative;inset:auto;left:auto;top:auto;transform:none;z-index:6;width:auto;max-width:none;max-height:none;overflow:auto}body.gornilo-ux #gx-bd{display:none!important}@media (max-width:900px){body.gornilo-ux{overflow:auto}body.gornilo-ux #g-livebar{flex-wrap:wrap;height:auto;max-height:none}body.gornilo-ux #gx{height:auto;min-height:100vh;overflow:visible}body.gornilo-ux .gx-main{display:flex!important;flex-direction:column;overflow:visible}body.gornilo-ux #stage{height:56px!important;order:1}body.gornilo-ux #gx-ov{order:2}body.gornilo-ux #pult{order:3;max-height:none}body.gornilo-ux #card{order:4;min-height:70vh}body.gornilo-ux #g-split-h{display:none}body.gornilo-ux #g-pane-ladder #ls-list{grid-template-columns:1fr}body.gornilo-ux #gx-pg.on,body.gornilo-ux #dlg.on{position:fixed;inset:0;width:auto}body.gornilo-ux #gx-bd.on{display:block!important}}';
+      style.textContent = 'html{overflow-x:clip;overflow-y:auto;height:auto}body.gornilo-ux{height:auto;overflow:visible}body.gornilo-ux .wrap,body.gornilo-ux #potok,body.gornilo-ux #gx,body.gornilo-ux .gx-main,body.gornilo-ux #pult,body.gornilo-ux #card{height:auto!important;max-height:none!important;overflow:visible!important;min-height:0}body.gornilo-ux header.hud{position:sticky;top:0;z-index:40;height:52px;margin:0;padding:0 8px;background:#060A14;overflow:visible}body.gornilo-ux header.hud>*:not(#g-livebar){display:none!important}body.gornilo-ux nav.topnav,body.gornilo-ux #potok>:not(#gx),body.gornilo-ux #potok~*,body.gornilo-ux section:not(#potok){display:none!important}body.gornilo-ux #g-livebar{display:flex!important;align-items:center;gap:6px;flex-wrap:nowrap;height:52px;overflow:visible;padding:0}body.gornilo-ux #g-brand{font-size:16px;letter-spacing:.04em;white-space:nowrap;flex:none}body.gornilo-ux #g-power,body.gornilo-ux #g-wait{min-height:32px;height:32px;padding:0 8px;font-size:13px;flex:none;white-space:nowrap;display:inline-flex;align-items:center}body.gornilo-ux #g-wait{background:#3a2a08;color:#ffd98a;border:1px solid #F2B84B;border-radius:8px;font-weight:800;text-decoration:none}body.gornilo-ux #g-next{color:#d5e6ea;font-size:13px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}body.gornilo-ux #live-status{flex:none;white-space:nowrap;font-size:12px;color:#8fb0b4}body.gornilo-ux #g-livebar .stamp{position:static!important;display:inline!important;margin:0;padding:0;border:0;background:transparent;font-size:10px;letter-spacing:0;white-space:nowrap;flex:none;color:#F2B84B}body.gornilo-ux #g-menu{position:relative;flex:none}body.gornilo-ux #g-menu summary{cursor:pointer;list-style:none;width:32px;height:32px;display:grid;place-items:center;border:1px solid #22324d;color:#d5e6ea}body.gornilo-ux #g-menu summary::-webkit-details-marker{display:none}body.gornilo-ux #g-menu .g-menu-pop{display:none}body.gornilo-ux #g-menu[open] .g-menu-pop{display:flex;flex-direction:column;gap:6px;position:absolute;top:36px;right:0;z-index:60;background:#0c121c;border:1px solid #22324d;padding:8px;min-width:160px}body.gornilo-ux #stage{position:relative;height:420px!important;min-height:420px;border:1px solid #22324d;box-shadow:none!important;overflow:hidden}body.gornilo-ux.gornilo-anim-shut #stage{height:90px!important;min-height:90px}body.gornilo-ux #g-cycle{position:absolute;left:12px;bottom:8px;z-index:5;color:#ffd98a;font-size:13px;pointer-events:none}body.gornilo-ux #g-anim-toggle{position:absolute;z-index:6;right:8px;top:8px;min-height:32px}body.gornilo-ux #g-anim-mini{display:none}body.gornilo-ux.gornilo-anim-shut #cv,body.gornilo-ux.gornilo-anim-shut #wires{visibility:hidden}body.gornilo-ux.gornilo-anim-shut #g-anim-mini{display:flex;align-items:center;height:90px;padding:0 12px;color:#ffd98a}body.gornilo-ux .gx-top,body.gornilo-ux .gx-ctl,body.gornilo-ux .gx-bottom,body.gornilo-ux .gx-leg,body.gornilo-ux #log-tg,body.gornilo-ux .gx-tabs,body.gornilo-ux #tour,body.gornilo-ux #toast,body.gornilo-ux #gx-brk,body.gornilo-ux .gx-colh{display:none!important}body.gornilo-ux #g-sources .gx-src{display:flex!important;position:relative!important;left:auto!important;top:auto!important;width:100%!important;max-width:100%;height:auto!important;min-height:48px;margin:4px 0;white-space:normal;flex-wrap:wrap;box-sizing:border-box}body.gornilo-ux #gx,body.gornilo-ux .gx-main,body.gornilo-ux #pult,body.gornilo-ux #card,body.gornilo-ux #g-sources{max-width:100%}body.gornilo-ux #gx #g-sources .gx-src .nm,body.gornilo-ux #gx #g-sources .gx-src .sub{display:block!important;white-space:normal!important;overflow:visible!important;text-overflow:clip!important;max-height:none!important;max-width:100%!important;overflow-wrap:anywhere!important}body.gornilo-ux #gx-ov{position:sticky;top:52px;z-index:30;display:flex!important;flex-wrap:wrap;gap:6px;height:auto;padding:6px 8px;background:#060A14;border-bottom:1px solid #22324d}body.gornilo-ux #gx-ov>:not(.gx-fold):not(.gx-bin){display:none!important}body.gornilo-ux #gx-ov .gx-fold,body.gornilo-ux #gx-ov .gx-bin{position:relative!important;left:auto!important;top:auto!important;right:auto!important;bottom:auto!important;width:auto!important;height:32px!important;min-height:32px;flex:1 1 120px;display:flex!important;align-items:center;justify-content:space-between;gap:6px;padding:0 8px;margin:0;border:1px solid #22324d;border-radius:6px;background:#0c121c;color:#d5e6ea;overflow:hidden}body.gornilo-ux #gx-ov .gx-fold.on,body.gornilo-ux #gx-ov .gx-bin.on{background:#145c45;color:#d8ffe8;border-color:#4be39a}body.gornilo-ux #gx-ov .ft,body.gornilo-ux #gx-ov .ftitles,body.gornilo-ux #gx-ov ul,body.gornilo-ux #gx-ov .fs,body.gornilo-ux #gx-ov .fl{display:none!important}body.gornilo-ux .gx-main{display:grid!important;grid-template-columns:minmax(360px,var(--split,32%)) 8px minmax(0,1fr)!important;grid-template-rows:auto!important;align-items:start}body.gornilo-ux #pult{grid-column:1;grid-row:1}body.gornilo-ux #g-split-h{grid-column:2;grid-row:1;cursor:col-resize;background:#1a2a33;min-height:80px}body.gornilo-ux #card{grid-column:3;grid-row:1;position:relative}body.gornilo-ux .g-block,body.gornilo-ux #pane-f,body.gornilo-ux #g-pane-spark{display:block}body.gornilo-ux #g-ask{white-space:normal;overflow:visible}body.gornilo-ux #g-sources{display:block;width:100%}body.gornilo-ux #g-sources .se-h{align-items:flex-start}body.gornilo-ux #g-sources .se-n b,body.gornilo-ux #g-sources .se-n small,body.gornilo-ux #dlg .g-body b{white-space:normal!important;overflow:visible!important;text-overflow:clip!important}body.gornilo-ux #dlg .g-ess{display:block;white-space:normal;overflow:visible}body.gornilo-ux #dlg,body.gornilo-ux #dlg.on{position:static!important;inset:auto!important;left:auto!important;top:auto!important;transform:none!important;width:auto!important;max-width:none!important;max-height:none!important;height:auto!important;overflow:visible!important;display:block!important;box-shadow:none;background:transparent;border:0;padding:0}body.gornilo-ux #gx-pg,body.gornilo-ux #gx-pg.on{position:static!important;inset:auto!important;display:block!important;overflow:visible!important;height:auto!important;max-height:none!important;width:auto!important;padding:8px 0!important;background:transparent!important}body.gornilo-ux #gx-pg .pg-in,body.gornilo-ux #gx-pg .pg-scroll{display:block!important;overflow:visible!important;max-height:none!important;height:auto!important;width:100%!important}body.gornilo-ux #gx-pg .pg-dock{position:sticky!important;top:calc(100dvh - 120px)!important;bottom:auto!important;z-index:12;padding:6px!important}body.gornilo-ux #gx-pg #g-work-msg{min-height:0;margin:0}@media (min-width:1100px){body.gornilo-ux #gx-pg .pg-acts{flex-wrap:nowrap}body.gornilo-ux #gx-pg .pg-act,body.gornilo-ux #gx-pg .pg-nav button{min-height:32px;padding:0 8px}}body.gornilo-ux #card>h4,body.gornilo-ux #card .gx-grab,body.gornilo-ux #card .c-act,body.gornilo-ux #card .gx-cbtn,body.gornilo-ux #card .gx-cfoot,body.gornilo-ux #card .gx-path,body.gornilo-ux #card .gx-hist,body.gornilo-ux #card #c-full,body.gornilo-ux #card #c-ed,body.gornilo-ux #card #c-pitch,body.gornilo-ux #card #c-ring{display:none!important}body.gornilo-ux #card #live-comment{display:block!important;width:100%}body.gornilo-ux #card #c-ax{display:grid!important}body.gornilo-ux #card #c-lin{display:block!important}body.gornilo-ux #g-pane-itog .gx-big,body.gornilo-ux #g-pane-itog .gx-kpis{position:static!important;display:grid!important;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;width:100%;height:auto!important}body.gornilo-ux #g-pane-itog .gx-kpi,body.gornilo-ux #g-pane-itog .gx-big>*{position:static!important;transform:none!important;width:auto!important;height:auto!important;max-width:none}body.gornilo-ux .spk{display:none!important}body.gornilo-ux #g-day,body.gornilo-ux #g-log{margin:8px;border:1px solid #22324d;background:#0c121c;padding:8px}body.gornilo-ux #g-day summary,body.gornilo-ux #g-log summary{cursor:pointer;font-weight:700;color:#ffd98a}body.gornilo-ux textarea,body.gornilo-ux input,body.gornilo-ux select{overflow:hidden}body.gornilo-ux #gx-bd{display:none!important}@media (max-width:1099px){body.gornilo-ux .gx-main{display:flex!important;flex-direction:column}body.gornilo-ux #card{order:1;position:static!important;left:auto!important;right:auto!important;bottom:auto!important;top:auto!important;transform:none!important;width:100%!important;height:auto!important;max-height:none!important}body.gornilo-ux #pult{order:2;width:100%}body.gornilo-ux #g-split-h{display:none}body.gornilo-ux #g-next,body.gornilo-ux #g-livebar .stamp,body.gornilo-ux #live-status{display:none!important}}body.gornilo-ux #gx-bd,body.gornilo-ux #gx-bd.on{display:none!important;pointer-events:none!important}';
       document.head.appendChild(style);
     }
-    const narrow = window.innerWidth < 900;
     let anim = '';
     try { anim = localStorage.getItem('gornilo-anim') || ''; } catch (e) { anim = ''; }
-    if (!anim) anim = narrow ? 'shut' : 'open';
+    if (!anim) anim = 'open';
     document.body.classList.toggle('gornilo-anim-shut', anim === 'shut');
     const gx = $('gx');
-    if (gx && !$('g-ask-slot')) {
-      const slot = document.createElement('div');
-      slot.id = 'g-ask-slot';
-      gx.prepend(slot);
-    }
     const stage = $('stage');
     const ov = $('gx-ov');
     const pult = $('pult');
     const main = document.querySelector('#gx .gx-main');
+    const card = $('card');
     if (!gx || !stage || !pult || !main) return;
-    const tabs = document.createElement('div');
-    tabs.id = 'g-tabs';
-    tabs.innerHTML = '<button type="button" data-tab="spark" class="on">Искра</button><button type="button" data-tab="ladder">Лестница и пункты ЛС</button><button type="button" data-tab="inputs">Входы</button><button type="button" data-tab="itog">Итог дня</button>';
-    pult.prepend(tabs);
+    gx.insertBefore(stage, main);
+    if (ov) main.before(ov);
     const spark = document.createElement('div');
     spark.id = 'g-pane-spark';
-    spark.className = 'g-pane on';
-    const ladder = document.createElement('div');
-    ladder.id = 'g-pane-ladder';
-    ladder.className = 'g-pane';
-    const inputs = document.createElement('div');
-    inputs.id = 'g-pane-inputs';
-    inputs.className = 'g-pane';
-    const itog = document.createElement('div');
-    itog.id = 'g-pane-itog';
-    itog.className = 'g-pane';
-    pult.append(spark, ladder, inputs, itog);
+    spark.className = 'g-block';
+    pult.appendChild(spark);
     const seed = document.querySelector('.gx-seed');
     const paneS = $('pane-s');
     const paneF = $('pane-f');
@@ -1701,11 +1716,10 @@
       evening.appendChild(paneS);
       spark.appendChild(evening);
     }
-    if (paneF) ladder.appendChild(paneF);
-    const big = document.querySelector('.gx-big');
-    const kpis = document.querySelector('.gx-kpis');
-    if (big) itog.appendChild(big);
-    if (kpis) itog.appendChild(kpis);
+    if (paneF) pult.appendChild(paneF);
+    const sources = document.createElement('div');
+    sources.id = 'g-sources';
+    pult.appendChild(sources);
     const power = $('g-power');
     const bar = power && power.parentElement;
     if (bar && !$('g-brand')) {
@@ -1714,8 +1728,6 @@
       brand.textContent = 'Горнило';
       bar.prepend(brand);
     }
-    const itogBtn = $('b-itog');
-    if (itogBtn && bar) bar.appendChild(itogBtn);
     const wait = $('g-wait');
     if (wait && !$('g-next')) {
       const next = document.createElement('span');
@@ -1723,25 +1735,71 @@
       next.textContent = 'следующая: нет';
       wait.after(next);
     }
-    if (ov) stage.after(ov);
+    const menu = document.createElement('details');
+    menu.id = 'g-menu';
+    menu.innerHTML = '<summary aria-label="Меню">☰</summary><div class="g-menu-pop"></div>';
+    const pop = menu.querySelector('.g-menu-pop');
+    ['#live-key', 'a[href="/simple"]', 'a[href="/theory"]', '#g-archive', '#g-help'].forEach((sel) => {
+      const node = (bar && bar.querySelector(sel)) || document.querySelector(sel);
+      if (node && pop) pop.appendChild(node);
+    });
+    if (bar) bar.appendChild(menu);
+    const stamp = document.querySelector('header.hud .stamp') || document.querySelector('.stamp');
+    if (stamp && bar) bar.appendChild(stamp);
+    const cycle = $('g-cycle');
+    if (cycle) stage.appendChild(cycle);
     const dlg = $('dlg');
-    if (pult && dlg) pult.appendChild(dlg);
+    if (card && dlg) card.insertBefore(dlg, card.firstChild);
+    const day = document.createElement('details');
+    day.id = 'g-day';
+    day.innerHTML = '<summary>Итог дня</summary>';
+    const itog = document.createElement('div');
+    itog.id = 'g-pane-itog';
+    day.appendChild(itog);
+    const itogBody = document.createElement('div');
+    itogBody.id = 'g-itog-body';
+    day.appendChild(itogBody);
+    const big = document.querySelector('.gx-big');
+    const kpis = document.querySelector('.gx-kpis');
+    if (big) itog.appendChild(big);
+    if (kpis) itog.appendChild(kpis);
+    const itogBtn = $('b-itog');
+    if (itogBtn) {
+      itogBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        day.open = true;
+      });
+      itog.appendChild(itogBtn);
+    }
+    gx.appendChild(day);
+    const logDetails = document.createElement('details');
+    logDetails.id = 'g-log';
+    logDetails.innerHTML = '<summary>Журнал</summary>';
+    const last = document.createElement('div');
+    last.id = 'g-last';
+    last.textContent = 'журнал пуст';
+    logDetails.appendChild(last);
+    const log = $('log');
+    if (log) logDetails.appendChild(log);
+    const time = document.querySelector('.gx-time');
+    if (time) logDetails.appendChild(time);
+    gx.appendChild(logDetails);
     const handle = document.createElement('div');
     handle.id = 'g-split-h';
     handle.title = 'Потяните, чтобы изменить ширину панелей';
     main.appendChild(handle);
-    let split = 45;
-    try { split = Number(localStorage.getItem('gornilo-split')) || 45; } catch (e) { split = 45; }
+    let split = 32;
+    try { split = Number(localStorage.getItem('gornilo-split')) || 32; } catch (e) { split = 32; }
     split = Math.min(70, Math.max(30, split));
     main.style.setProperty('--split', `${split}%`);
     handle.addEventListener('pointerdown', (event) => {
-      if (window.innerWidth < 900) return;
+      if (window.innerWidth < 1100) return;
       event.preventDefault();
       const move = (ev) => {
         const rect = main.getBoundingClientRect();
         const pct = Math.min(70, Math.max(30, ((ev.clientX - rect.left) / rect.width) * 100));
         main.style.setProperty('--split', `${pct.toFixed(1)}%`);
-        try { localStorage.setItem('gornilo-split', String(Math.round(pct))); } catch (e) { /* память закрыта */ }
+        try { localStorage.setItem('gornilo-split', String(Math.round(pct))); } catch (e2) { /* память закрыта */ }
       };
       const up = () => {
         window.removeEventListener('pointermove', move);
@@ -1765,47 +1823,11 @@
       try { localStorage.setItem('gornilo-anim', shut ? 'shut' : 'open'); } catch (e) { /* память закрыта */ }
       if (typeof layout === 'function') layout();
     };
-    tabs.addEventListener('click', (event) => {
-      const button = event.target.closest('[data-tab]');
-      if (!button) return;
-      const name = button.getAttribute('data-tab');
-      tabs.querySelectorAll('button').forEach((item) => item.classList.toggle('on', item === button));
-      spark.classList.toggle('on', name === 'spark');
-      ladder.classList.toggle('on', name === 'ladder');
-      inputs.classList.toggle('on', name === 'inputs');
-      itog.classList.toggle('on', name === 'itog');
-      try { localStorage.setItem('gornilo-tab', name); } catch (e) { /* память закрыта */ }
-    });
-    const foot = document.createElement('div');
-    foot.id = 'g-foot';
-    foot.innerHTML = '<span id="g-last">журнал пуст</span><button type="button" id="g-journal">Журнал</button>';
-    const more = document.createElement('details');
-    more.id = 'g-more';
-    more.innerHTML = '<summary>Служебное</summary>';
-    ['#g-help', 'a[href="/simple"]', 'a[href="/theory"]'].forEach((sel) => {
-      const node = (bar && bar.querySelector(sel)) || document.querySelector(sel);
-      if (node) more.appendChild(node);
-    });
-    const stamp = document.querySelector('.stamp');
-    if (stamp) more.appendChild(stamp);
-    foot.appendChild(more);
-    gx.appendChild(foot);
-    const box = document.createElement('div');
-    box.id = 'g-journal-box';
-    box.hidden = true;
-    const time = document.querySelector('.gx-time');
-    const log = $('log');
-    if (time) box.appendChild(time);
-    if (log) box.appendChild(log);
-    gx.appendChild(box);
-    $('g-journal').onclick = () => { box.hidden = !box.hidden; };
-    const archive = $('g-archive');
-    if (archive && ov) ov.appendChild(archive);
+    if (typeof renderSrcEd === 'function') renderSrcEd();
     placeSources();
     if (typeof layout === 'function') layout();
     window.addEventListener('resize', () => { if (typeof layout === 'function') layout(); });
   }
-
   function mount() {
     if (!$('g-fold-style')) {
       const style = document.createElement('style');
@@ -1947,7 +1969,7 @@
         openLivePitch();
         return;
       }
-      if (event.target.closest && event.target.closest('[data-quick]')) return;
+      if (event.target.closest && event.target.closest('[data-quick], #gx-pg')) return;
       const row = event.target.closest && event.target.closest('[data-live-id]');
       if (row && state) {
         selectedId = row.getAttribute('data-live-id');

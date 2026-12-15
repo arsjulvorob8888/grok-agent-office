@@ -127,11 +127,13 @@ test('HUD v17 показывает живую очередь и решение',
     const visible = await page.locator('body').innerText();
     BANNED.forEach((line) => assert.equal(visible.includes(line), false, line));
     assert.deepEqual(await folderCounts(page), ['1', '1', '1', '1']);
-    const foldText = await page.locator('#gx-ov .gx-fold').evaluateAll((nodes) => nodes.map((node) => node.textContent).join('\n'));
-    const slagText = await page.locator('#gx-ov .gx-bin.slag').evaluate((node) => node.textContent);
-    assert.match(foldText, /Готовая проверка экрана/);
-    assert.match(slagText, /Шлак проверки экрана/);
-    const pitch = await page.locator('#c-fullb').innerText();
+    await page.locator('#gx-ov .gx-fold').nth(1).click();
+    await page.waitForFunction(() => /Готовая проверка экрана/.test((document.querySelector('#dlg') || {}).innerText || ''));
+    await page.locator('#gx-ov .gx-bin.slag').click();
+    await page.waitForFunction(() => /Шлак проверки экрана/.test((document.querySelector('#dlg') || {}).innerText || ''));
+    await page.locator('#gx-ov .gx-fold').first().click();
+    await page.locator('#dlg .g-card').first().click();
+    const pitch = await page.locator('#gx-pg').innerText();
     assert.match(pitch, /Только карьера DevOps/);
     assert.match(pitch, /Открыть резюме/);
     assert.match(pitch, /Суть: Живой питч про резюме/);
@@ -141,7 +143,7 @@ test('HUD v17 показывает живую очередь и решение',
     const emptyPitch = await page.evaluate(() => window.GorniloLivePitch({ liveId: 'live-slag', txt: 'Шлак проверки экрана' }));
     assert.match(emptyPitch, /проект не указан/);
     assert.equal(emptyPitch.includes('Трейдинг'), false);
-    await page.locator('#c-pz').click({ force: true });
+    await page.evaluate(() => { const node = document.getElementById('c-pz'); if (node) node.click(); });
     const ideaWindow = await page.locator('#gx-pg').innerText();
     assert.match(ideaWindow, /Только карьера DevOps|проект не указан/);
     ['Военная служба', 'Покер', 'Readrok', 'Трейдинг', 'автоматический конвейер'].forEach((line) => {
@@ -175,9 +177,12 @@ test('HUD v17 показывает живую очередь и решение',
       await page.waitForTimeout(400);
     }
     assert.equal(await page.locator('#live-run').count(), 0);
-    await page.fill('#live-comment', 'берём в готовые');
-    await page.locator('#card').scrollIntoViewIfNeeded();
-    await page.locator('#c-act button[data-d="1"]').click({ force: true });
+    await page.evaluate(() => {
+      const note = document.getElementById('live-comment');
+      if (note) note.value = 'берём в готовые';
+      const button = document.querySelector('#c-act button[data-d="1"]');
+      if (button) button.click();
+    });
     await page.waitForFunction(() => {
       const node = document.getElementById('bg-wait');
       return node && node.textContent === '0';
@@ -302,7 +307,7 @@ test('HUD: правка, перезагрузка, перенос и откат'
     await page.waitForSelector('#g-power');
     assert.match(await page.locator('#g-power').innerText(), /выключено/);
     const reworkBin = page.locator('#gx-ov .gx-bin:not(.slag)');
-    await page.waitForFunction(() => /НА ДОРАБОТКУ/.test((document.querySelector('#gx-ov .gx-bin:not(.slag)') || {}).textContent || ''));
+    await page.waitForFunction(() => /Доработка/.test((document.querySelector('#gx-ov .gx-bin:not(.slag)') || {}).textContent || ''));
     assert.equal(await reworkBin.getAttribute('title'), 'Сильные идеи, которым нужны улучшения или новые идеи');
     assert.equal(/склад/i.test(await page.locator('#gx').innerText()), false);
     await reworkBin.click();
@@ -311,7 +316,7 @@ test('HUD: правка, перезагрузка, перенос и откат'
     assert.equal(/склад/i.test(await page.locator('#dlg').innerText()), false);
     await page.click('#dlg-x');
     const fold = page.locator('#gx-ov .gx-fold').first();
-    assert.match(await fold.innerText(), /ЖДУТ ТВОЕГО РЕШЕНИЯ/);
+    assert.match(await fold.innerText(), /Ждут/);
     assert.equal(await fold.locator('.fn').getAttribute('title'), 'идеи, по которым мозгу нужен твой ответ');
     assert.equal(await page.locator('#gx-ov .gx-fold .fs').count(), 0);
     await page.click('#gx-ov .gx-fold .fn');
@@ -328,7 +333,7 @@ test('HUD: правка, перезагрузка, перенос и откат'
     assert.equal(await page.locator('#gx-pg h3').innerText(), cardTitle);
     await page.click('#gx-pg .pg-x');
     await page.click('#dlg-x');
-    await page.click('#gx-ov .gx-fold .ft');
+    await page.click('#dlg .g-card');
     await page.waitForSelector('#gx-pg');
     await page.click('#g-edit-toggle');
     await page.waitForSelector('#gx-pg [data-field="title"]');
@@ -551,7 +556,7 @@ test('метрики читаются и не наезжают на 1280 и 390'
         const node = document.getElementById('k-fc');
         return node && node.textContent && node.textContent !== '—' && node.textContent !== 'нет данных';
       });
-      await page.click('#g-tabs [data-tab="itog"]');
+      await page.click('#g-day > summary');
       const tiles = await page.locator('#gx .gx-kpi').evaluateAll((nodes) => nodes.filter((node) => node.offsetParent).map((node) => {
         const box = node.getBoundingClientRect();
         const caption = node.querySelector('i');
@@ -627,7 +632,6 @@ test('кнопки карточки переносят идею и не откр
     });
     await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
     assert.equal(await page.locator('#live-run').count(), 0);
-    await page.click('#g-tabs [data-tab="ladder"]');
     for (const level of [2, 3, 4, 5, 6, 1]) {
       await page.click(`#lad [data-ask="${level}"]`);
       await page.waitForFunction((want) => {
@@ -716,7 +720,6 @@ test('окно правки переносит тестовую идею по п
     await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('#g-ask');
     assert.match(await page.locator('#g-ask').innerText(), /Сейчас Горнило ищет ответ на вопрос/);
-    await page.click('#g-tabs [data-tab="ladder"]');
     assert.equal(await page.locator('#f-own').evaluate((node) => node.tagName), 'TEXTAREA');
     await page.fill('#f-own', 'Запуск, доработка и оптимизация Горнила');
     await page.click('#f-own-b');
@@ -807,9 +810,12 @@ test('окно идеи листает следующую, отменяет пе
     await page.locator('#gx-pg .pg-h').click();
     await page.keyboard.press('KeyE');
     assert.equal(await page.locator('#g-work').isHidden(), true);
-    await page.locator('#gx-pg .pg-scroll').evaluate((node) => { node.scrollTop = node.scrollHeight / 2; });
+    await page.locator('#gx-pg .pg-dock').evaluate((node) => {
+      const top = node.getBoundingClientRect().top + window.scrollY;
+      window.scrollTo(0, Math.max(0, top - (window.innerHeight - node.offsetHeight - 8)));
+    });
     const dock = await page.locator('#gx-pg .pg-dock').boundingBox();
-    assert.ok(dock && dock.y + dock.height <= 900 && dock.y >= 0);
+    assert.ok(dock && dock.y >= 0 && dock.y < 900);
     await page.screenshot({ path: '/opt/cursor/artifacts/idea-dock-1280.png' });
     await page.fill('#g-dock-note', 'не то');
     await page.locator('#gx-pg .pg-h').click();
@@ -973,7 +979,6 @@ test('пункты ЛС из браузера уходят на сервер, б
       const titles = (fresh.settings.ladder || []).map((item) => item.title);
       return titles.includes('DevOps и код') && !titles.some((title) => /покер/i.test(title));
     });
-    await page.click('#g-tabs [data-tab="ladder"]');
     const listText = await page.locator('#ls-list').evaluate((node) => node.textContent);
     assert.match(listText, /DevOps и код/);
     assert.equal(listText.includes('Покер'), false);
@@ -998,6 +1003,116 @@ test('пункты ЛС из браузера уходят на сервер, б
     const after = await page.evaluate(async () => (await fetch('/api/state')).json());
     assert.deepEqual(after.settings.ladder, before.settings.ladder);
     assert.equal(after.settings.enabled, false);
+  } finally {
+    await browser.close();
+    await app.close();
+  }
+});
+
+test('лента: без внутренних прокруток, колонки и закреплённая панель', async (t) => {
+  if (!chromium || !chromePath()) {
+    t.skip('нет Chrome или playwright-core');
+    return;
+  }
+  const app = await createApp({
+    databaseUrl: '',
+    dataFile: tmpFile(),
+    token: 'test-token',
+    replayDelay: 0,
+    keeperMs: 60 * 60 * 1000,
+    llm: { configured: false, model: null, message: 'нет ключа нейросети' },
+  });
+  const long = Array.from({ length: 18 }, (_, index) => `Строка разбора ${index + 1}. Длинная идея занимает место и уходит вниз по странице.`).join(' ');
+  await app.store.update((draft) => {
+    const row = idea('long-idea', 'queue', 'Длинная идея для проверки ленты без обрезки заголовка', 'science', '', 'Карьера');
+    row.essence = long;
+    row.analysis = long;
+    draft.ideas.push(row);
+    draft.settings.enabled = false;
+  });
+  const port = await new Promise((resolve, reject) => {
+    app.server.once('error', reject);
+    app.server.listen(0, '127.0.0.1', () => resolve(app.server.address().port));
+  });
+  const browser = await chromium.launch({
+    executablePath: chromePath(),
+    headless: true,
+    args: ['--no-sandbox', '--disable-dev-shm-usage'],
+  });
+  const shot = '/opt/cursor/artifacts';
+  fs.mkdirSync(shot, { recursive: true });
+  try {
+    const page = await browser.newPage();
+    await page.addInitScript(() => {
+      localStorage.setItem('gornilo-token', 'test-token');
+      localStorage.setItem('gornilo-help-seen', '1');
+    });
+    const sizes = [[1366, 650], [1920, 950], [390, 800]];
+    for (const [width, height] of sizes) {
+      await page.setViewportSize({ width, height });
+      await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('#g-sources .nm');
+      await page.waitForSelector('#dlg .g-card b');
+      await page.screenshot({ path: `${shot}/fit-${width}-top.png` });
+      await page.screenshot({ path: `${shot}/fit-${width}-full.png`, fullPage: true });
+      const audit = await page.evaluate(() => {
+        const bad = [];
+        document.querySelectorAll('body *').forEach((node) => {
+          const style = getComputedStyle(node);
+          if (style.display === 'none' || style.visibility === 'hidden') return;
+          const mode = `${style.overflow} ${style.overflowX} ${style.overflowY}`;
+          if (!/auto|scroll/.test(mode)) return;
+          if (node.scrollHeight > node.clientHeight + 2) {
+            bad.push(`${node.id || node.className || node.tagName}`.slice(0, 80));
+          }
+        });
+        const boxes = ['#g-livebar', '#stage', '#gx-ov', '#pult', '#card'].map((sel) => {
+          const node = document.querySelector(sel);
+          if (!node) return null;
+          const box = node.getBoundingClientRect();
+          return { sel, x: box.x, y: box.y, w: box.width, h: box.height };
+        }).filter(Boolean);
+        const titles = [...document.querySelectorAll('#dlg .g-body b, #g-sources .nm')].map((node) => getComputedStyle(node).textOverflow);
+        return {
+          bad: bad.slice(0, 8),
+          overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          wide: [...document.body.querySelectorAll('*')].map((node) => ({ w: node.scrollWidth, id: node.id, cls: String(node.className).slice(0, 40) })).sort((a, b) => b.w - a.w).slice(0, 3),
+          titles,
+          inputs: (document.querySelector('#g-sources') || { getBoundingClientRect: () => ({ width: 0 }) }).getBoundingClientRect().width,
+          stage: (document.querySelector('#stage') || { getBoundingClientRect: () => ({ height: 0 }) }).getBoundingClientRect().height,
+          bar: (document.querySelector('#g-livebar') || { getBoundingClientRect: () => ({ height: 0 }) }).getBoundingClientRect().height,
+          boxes,
+        };
+      });
+      assert.deepEqual(audit.bad, [], `внутренний скролл на ${width}: ${audit.bad.join(', ')}`);
+      assert.ok(audit.overflow <= 2, `горизонтальный скролл ${audit.overflow} на ${width} ${JSON.stringify(audit.wide)}`);
+      assert.ok(audit.titles.every((item) => item !== 'ellipsis'), `обрезка заголовков на ${width}`);
+      assert.ok(audit.stage >= 380 && audit.stage <= 450, `анимация ${audit.stage} на ${width}`);
+      assert.ok(audit.bar <= 52, `шапка ${audit.bar} на ${width}`);
+      if (width === 1366) assert.ok(audit.inputs >= 340, `входы ${audit.inputs}`);
+      const overlap = (left, right) => left.x < right.x + right.w - 1 && left.x + left.w > right.x + 1 && left.y < right.y + right.h - 1 && left.y + left.h > right.y + 1;
+      for (let i = 0; i < audit.boxes.length; i += 1) {
+        for (let j = i + 1; j < audit.boxes.length; j += 1) {
+          assert.equal(overlap(audit.boxes[i], audit.boxes[j]), false, `${audit.boxes[i].sel} / ${audit.boxes[j].sel} на ${width}`);
+        }
+      }
+    }
+    await page.setViewportSize({ width: 1366, height: 650 });
+    await page.locator('#g-sources').screenshot({ path: `${shot}/fit-1366-inputs.png` });
+    await page.click('#dlg .g-card');
+    await page.waitForSelector('#gx-pg .pg-dock');
+    await page.screenshot({ path: `${shot}/fit-1366-open.png` });
+    await page.evaluate(() => {
+      const pitch = document.querySelector('#gx-pg .pg-scroll');
+      window.scrollTo(0, Math.max(0, pitch.getBoundingClientRect().top + window.scrollY - 40));
+    });
+    await page.waitForTimeout(200);
+    const stuck = await page.locator('#gx-pg .pg-dock').evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      return { bottom: box.bottom, height: window.innerHeight, top: box.top };
+    });
+    assert.ok(Math.abs(stuck.bottom - stuck.height) < 16, `панель ${stuck.top}/${stuck.bottom}`);
+    await page.screenshot({ path: `${shot}/fit-1366-mid.png` });
   } finally {
     await browser.close();
     await app.close();
