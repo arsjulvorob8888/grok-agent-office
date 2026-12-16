@@ -1,6 +1,6 @@
 // Один цикл: источники -> зёрна -> скрещивание по лестнице -> судья -> редактор.
 
-const { focusedLadder, newId, clipText } = require('./defaults');
+const { focusedLadder, newId, clipText, trimIdeas } = require('./defaults');
 const { isNearDuplicate } = require('./novelty');
 const { fetchPublic, parseFeed, parseMoex, isPublicHttp } = require('./feeds');
 const { parseJson, asList } = require('./llm');
@@ -50,6 +50,17 @@ async function collectInput(input, state, fetchFn, emit) {
       url: '',
       summary: input.caption || 'Придумай идеи сам, включая абсурдные.',
     }];
+  }
+  if (input.id === 'ownerIdeas') {
+    return (state.ideas || [])
+      .filter((idea) => idea && idea.fromOwner === true && idea.status !== 'archive')
+      .slice(-12)
+      .map((idea) => ({
+        inputId: 'ownerIdeas',
+        title: idea.title || 'Идея Арсения',
+        url: '',
+        summary: idea.essence || idea.title || '',
+      }));
   }
   if (input.id === 'notes') {
     return (state.notes || []).slice(-10).map((note) => ({
@@ -344,7 +355,7 @@ async function runCycle(ctx) {
 
   await store.update((draft) => {
     draft.ideas.push(...created);
-    if (draft.ideas.length > 500) draft.ideas.splice(0, draft.ideas.length - 500);
+    draft.ideas = trimIdeas(draft.ideas);
   });
   await finish(store, nextCursor, null);
   await emit({ type: 'done', message: `Цикл закончен. В очередь: ${queued}.` });

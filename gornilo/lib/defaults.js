@@ -45,6 +45,13 @@ const INPUTS = [
     sources: [],
   },
   {
+    id: 'ownerIdeas',
+    title: 'Идеи Арсения',
+    enabled: true,
+    caption: 'Идеи, которые Арсений прислал сам. Они идут в синтез как семена для развития и никогда не вытесняются из хранилища.',
+    sources: [],
+  },
+  {
     id: 'notes',
     title: 'Заметки',
     enabled: true,
@@ -179,7 +186,7 @@ function sanitizeSettings(input, base) {
       const known = settings.inputs.find((item) => item.id === row.id);
       if (typeof row.enabled === 'boolean') known.enabled = row.enabled;
       if (typeof row.caption === 'string') known.caption = clipText(row.caption, 400);
-      if (row.id === 'networks' || row.id === 'notes') {
+      if (row.id === 'networks' || row.id === 'notes' || row.id === 'ownerIdeas') {
         known.sources = [];
         continue;
       }
@@ -218,11 +225,45 @@ function sanitizeSettings(input, base) {
   return settings;
 }
 
+// Потолок хранилища идей. Когда места не хватает, сначала удаляются самые старые идеи
+// из архива, потом самые старые из папки ШЛАК; только если их нет, удаляются самые
+// старые идеи, как раньше. Идеи самого Арсения (fromOwner) не вытесняются никогда.
+const IDEAS_MAX = 1000;
+
+function trimIdeas(ideas, max = IDEAS_MAX) {
+  const list = Array.isArray(ideas) ? ideas : [];
+  let extra = list.length - max;
+  if (extra <= 0) return list;
+  const drop = new Set();
+  const isOwner = (idea) => Boolean(idea && idea.fromOwner === true);
+  const oldestFirst = (status) => list
+    .map((idea, i) => ({ idea, i }))
+    .filter((row) => row.idea && row.idea.status === status && !isOwner(row.idea))
+    .sort((a, b) => {
+      const ta = Date.parse(a.idea.createdAt || '') || 0;
+      const tb = Date.parse(b.idea.createdAt || '') || 0;
+      return ta !== tb ? ta - tb : a.i - b.i;
+    });
+  for (const status of ['archive', 'slag']) {
+    for (const row of oldestFirst(status)) {
+      if (extra <= 0) break;
+      drop.add(row.i);
+      extra -= 1;
+    }
+  }
+  for (let i = 0; i < list.length && extra > 0; i += 1) {
+    if (drop.has(i) || isOwner(list[i])) continue;
+    drop.add(i);
+    extra -= 1;
+  }
+  return list.filter((_, i) => !drop.has(i));
+}
+
 function normalizeState(input) {
   const state = defaultState();
   if (!input || typeof input !== 'object') return state;
   state.settings = sanitizeSettings(input.settings, state.settings);
-  state.ideas = Array.isArray(input.ideas) ? input.ideas.slice(-500) : [];
+  state.ideas = Array.isArray(input.ideas) ? trimIdeas(input.ideas) : [];
   state.notes = Array.isArray(input.notes) ? input.notes.slice(-100) : [];
   state.events = Array.isArray(input.events) ? input.events.slice(-200) : [];
   state.corrections = (Array.isArray(input.corrections) ? input.corrections : []).slice(-50).map((row) => {
@@ -302,6 +343,8 @@ module.exports = {
   defaultState,
   sanitizeSettings,
   normalizeState,
+  trimIdeas,
+  IDEAS_MAX,
   focusedLadder,
   newId,
   clipText,

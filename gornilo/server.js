@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { openStore, publicError } = require('./lib/store');
-const { sanitizeSettings, newId, clipText } = require('./lib/defaults');
+const { sanitizeSettings, newId, clipText, trimIdeas } = require('./lib/defaults');
 const { presentState } = require('./lib/view');
 const { createLlm, llmStatus, maxCalls } = require('./lib/llm');
 const { runCycle } = require('./lib/pipeline');
@@ -414,7 +414,7 @@ async function createApp(options = {}) {
             createdAt: at,
             updatedAt: at,
           });
-          if (draft.ideas.length > 500) draft.ideas.splice(0, draft.ideas.length - 500);
+          draft.ideas = trimIdeas(draft.ideas);
           if (waiting) draft.meta.seedRush = true;
           else if (hook.configured) {
             draft.meta.cycleOpen = true;
@@ -512,8 +512,17 @@ async function createApp(options = {}) {
         const wall = new Date(Date.now() + 3 * 3600 * 1000);
         const stamp = `${String(wall.getUTCDate()).padStart(2, '0')}.${String(wall.getUTCMonth() + 1).padStart(2, '0')}.${wall.getUTCFullYear()} ${String(wall.getUTCHours()).padStart(2, '0')}:${String(wall.getUTCMinutes()).padStart(2, '0')} МСК`;
         const note = `очищено хозяином, ${stamp}`;
+        const purge = parsed.purge === true;
+        if (purge && status !== 'slag') throw new HttpError(400, 'Удалить совсем можно только папку ШЛАК.');
         const ids = [];
         await store.update((draft) => {
+          if (purge) {
+            draft.ideas.forEach((idea) => {
+              if (idea && idea.status === status) ids.push(idea.id);
+            });
+            draft.ideas = draft.ideas.filter((idea) => !(idea && idea.status === status));
+            return;
+          }
           draft.ideas.forEach((idea) => {
             if (!idea || idea.status !== status) return;
             rememberClear(draft, idea, at);
@@ -533,6 +542,11 @@ async function createApp(options = {}) {
           });
         });
         if (!ids.length) throw new HttpError(400, 'Папка пуста.');
+        if (purge) {
+          await emit({ type: 'decision', message: `Хозяин очистил папку ${names[status]}: ${ids.length} удалено совсем.` });
+          sendJson(res, 200, { ok: true, status, count: ids.length, ids, purged: true });
+          return;
+        }
         await emit({ type: 'decision', message: `Хозяин очистил папку ${names[status]}: ${ids.length} в архив.` });
         sendJson(res, 200, { ok: true, status, count: ids.length, ids });
         return;
