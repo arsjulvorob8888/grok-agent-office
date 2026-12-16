@@ -51,6 +51,17 @@ async function collectInput(input, state, fetchFn, emit) {
       summary: input.caption || 'Придумай идеи сам, включая абсурдные.',
     }];
   }
+  if (input.id === 'ownerIdeas') {
+    return (state.ideas || [])
+      .filter((idea) => idea && idea.fromOwner === true && idea.status !== 'archive')
+      .slice(-12)
+      .map((idea) => ({
+        inputId: 'ownerIdeas',
+        title: idea.title || 'Идея Арсения',
+        url: '',
+        summary: idea.essence || idea.title || '',
+      }));
+  }
   if (input.id === 'notes') {
     return (state.notes || []).slice(-10).map((note) => ({
       inputId: 'notes',
