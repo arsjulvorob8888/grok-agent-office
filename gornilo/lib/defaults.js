@@ -219,7 +219,8 @@ function sanitizeSettings(input, base) {
 }
 
 // Потолок хранилища идей. Когда места не хватает, сначала удаляются самые старые идеи
-// из папки ШЛАК; только если шлака нет, удаляются самые старые идеи, как раньше.
+// из архива, потом самые старые из папки ШЛАК; только если их нет, удаляются самые
+// старые идеи, как раньше.
 const IDEAS_MAX = 1000;
 
 function trimIdeas(ideas, max = IDEAS_MAX) {
@@ -227,18 +228,20 @@ function trimIdeas(ideas, max = IDEAS_MAX) {
   let extra = list.length - max;
   if (extra <= 0) return list;
   const drop = new Set();
-  const slag = list
+  const oldestFirst = (status) => list
     .map((idea, i) => ({ idea, i }))
-    .filter((row) => row.idea && row.idea.status === 'slag')
+    .filter((row) => row.idea && row.idea.status === status)
     .sort((a, b) => {
       const ta = Date.parse(a.idea.createdAt || '') || 0;
       const tb = Date.parse(b.idea.createdAt || '') || 0;
       return ta !== tb ? ta - tb : a.i - b.i;
     });
-  for (const row of slag) {
-    if (extra <= 0) break;
-    drop.add(row.i);
-    extra -= 1;
+  for (const status of ['archive', 'slag']) {
+    for (const row of oldestFirst(status)) {
+      if (extra <= 0) break;
+      drop.add(row.i);
+      extra -= 1;
+    }
   }
   for (let i = 0; i < list.length && extra > 0; i += 1) {
     if (drop.has(i)) continue;
