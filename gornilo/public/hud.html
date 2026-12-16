@@ -1890,7 +1890,7 @@ var STARS=null;function bg(){cx.clearRect(0,0,W,H);if(!STARS){STARS=[];for(var s
  if(!VERT){cx.fillStyle='rgba(127,243,230,.10)';for(var gy=0;gy<6;gy++)for(var gxx=0;gxx<60;gxx++){var q=M(gxx/60+(gy%2)*.008,.89+gy*.019);cx.fillRect(q[0],q[1],1.2,1.2)}}
  // нити источников (цвет до ядра)
  var C=M(LAY.core[0],LAY.core[1]);
- drawRing();
+ if(!document.body.classList.contains('gornilo-ux'))drawRing();
  var TRS=[];if(TRACE&&sel){var ti=traceIds();for(var id in ti){var o=ARCH[id];if(o){TRS.push(o.src);if(o.src2!=null)TRS.push(o.src2)}}}
  SRC.forEach(function(s,i){if(s.del)return;var g=srcUV(i),a=M(g.u1,(g.v0+g.v1)/2),ctl=M(.24,((g.v0+g.v1)/2+LAY.core[1])/2),Ce=(function(){var dx=ctl[0]-C[0],dy=ctl[1]-C[1],dl=Math.hypot(dx,dy)||1;return [C[0]+dx/dl*60,C[1]+dy/dl*60]})(),dim=SW[i]<.5||(TRACE&&TRS.indexOf(i)<0),A0=SW[i]<.5?.22:(dim?.45:1);
   cx.save();cx.globalCompositeOperation='lighter';cx.lineCap='round';cx.strokeStyle=hexA(s.c,.10*A0);cx.lineWidth=34;cx.beginPath();bez(a,ctl,Ce);cx.stroke();cx.strokeStyle=hexA(s.c,.20*A0);cx.lineWidth=14;cx.beginPath();bez(a,ctl,Ce);cx.stroke();for(var fs=-4;fs<=4;fs++){if(!fs)continue;cx.strokeStyle=hexA(s.c,(.30-Math.abs(fs)*.04)*A0);cx.lineWidth=.9;cx.beginPath();bez([a[0],a[1]+fs*1.5],[ctl[0]+fs*10,ctl[1]+fs*13+Math.sin(T*.7+fs+i)*6],[C[0]+fs*2.2,C[1]+fs*2.6]);cx.stroke()}cx.restore();
@@ -2372,15 +2372,15 @@ function createSrc(){var w=SRCED.wiz,t=w.t,tn=stypeN(t).split(' /')[0],n=(w.n||t
  if(t==='web'){s.topic=w.topic||n;s.srv=w.srv!==false;s.items.push({id:'q'+Date.now(),name:'Поиск в сети: '+(w.topic||n),kind:'query'})}
  SRC.push(s);var i=SRC.length-1;if(w.files&&w.files.length)addFiles(i,w.files);SRCED.wiz=null;saveCfg();rebuildSrc();log('<b>Новый вход</b>: «'+esc(n)+'»');toast('НОВЫЙ ВХОД','«'+n+'» добавлен в колонку «Входы»');renderSrcEd()}
 function openSrcEd(i,mode){SRCED.del=-1;if(mode==='wiz')SRCED.wiz=SRCED.wiz||{t:'book'};if(mode==='edit')SRCED.open=i;if(mode==='del')SRCED.del=i;renderSrcEd()}
-function renderSrcEd(){var d=$('dlg'),h='<h4>ВХОДЫ · РЕДАКТОР ИСТОЧНИКОВ</h4><p class="gx-note" style="margin:0 0 6px">Входы — только источники информации, откуда Горнило черпает идеи (проекты и вопросы живут в лестнице сужения). Для каждого входа: тип, что именно сканировать, как часто и на какие пункты ЛС прицеливаться. Меняйте название, цвет, иконку, описание и вес, выключайте и удаляйте входы, добавляйте свои: книги, документы, ссылки, поиск в сети. Всё сохраняется в этом браузере.</p><div class="se-list">';
+function renderSrcEd(){var host=document.getElementById('g-sources'),d=host||$('dlg');if(!d)return;var h='<h4>Входы</h4><div class="se-list">';
  SRC.forEach(function(s,i){if(s.del)return;var on=s.on!==false,n=(s.items||[]).length;
   h+='<div class="se-r'+(on?'':' off')+(SRCED.open===i?' open':'')+'" style="--sc:'+esc(s.c)+'"><div class="se-h"><span class="ic">'+esc(s.ic)+'</span><div class="se-n"><b>'+esc(s.n)+(s.demo?' <em>демо</em>':'')+'</b><small><em class="src-k">ИСТОЧНИК · '+esc(s.kind||stypeN(s.type)||'вход')+(s.freq?' · '+esc(s.freq):'')+(s.aim&&s.aim.length?' · прицел: '+s.aim.map(function(a){return D(a).n}).join(', '):' · прицел: все пункты ЛС')+'</em>'+esc(s.d||'')+'</small></div><span class="se-z" title="Сколько зёрен дал вход с открытия страницы">зёрен: '+(s.nz||0)+'</span><span class="se-w">вес '+(s.w==null?1:s.w).toFixed(1)+'</span><label class="se-t" title="Включить или выключить вход"><input type="checkbox" data-sx-on="'+i+'"'+(on?' checked':'')+'><i></i><span>'+(on?'вкл':'выкл')+'</span></label>'+(i===7?'<span class="se-sys">системный: петля</span>':'<button type="button" data-sx-ed="'+i+'" title="Изменить: название, цвет, иконка, описание, вес">✎</button><button type="button" data-sx-del="'+i+'" title="Удалить вход">🗑</button>')+'</div>';
   if(SRCED.del===i)h+='<div class="se-del">Удалить вход «'+esc(s.n)+'»? Зёрна из него больше не появятся'+(n?', '+n+' файлов и ссылок будут удалены':'')+'. <button type="button" class="neg" data-sx-delok="'+i+'">Да, удалить</button><button type="button" data-sx-delno="1">Отмена</button></div>';
   if(SRCED.open===i)h+=formHtml(s,i);
   if(n||i>=8||SRCED.open===i)h+=itemsHtml(s,i);
   h+='</div>'});
- h+='</div>'+(SRCED.wiz?wizHtml():'<button type="button" class="am se-add" data-sx-wiz="1">＋ Добавить вход</button>')+'<div class="it-b"><button type="button" data-cfg="1">⇅ Экспорт / импорт настроек</button><button type="button" id="dlg-x">Закрыть</button></div>';
- var st=d.scrollTop;d.innerHTML=h;d.classList.add('on');d.scrollTop=st;
+ h+='</div>'+(SRCED.wiz?wizHtml():'<button type="button" class="am se-add" data-sx-wiz="1">＋ Добавить вход</button>')+(host?'':'<div class="it-b"><button type="button" data-cfg="1">⇅ Экспорт / импорт настроек</button><button type="button" id="dlg-x">Закрыть</button></div>');
+ var st=d.scrollTop||0;d.innerHTML=h;if(!host)d.classList.add('on');d.scrollTop=st;
  d.onclick=function(e){if(!d.querySelector('.se-list'))return;var b=e.target.closest('button');if(!b)return;var D2=b.dataset,a;
   if(D2.sxEd){SRCED.open=SRCED.open===+D2.sxEd?-1:+D2.sxEd;SRCED.del=-1;renderSrcEd()}
   else if(D2.sxDel){SRCED.del=+D2.sxDel;renderSrcEd()}
