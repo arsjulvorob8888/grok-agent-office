@@ -1,6 +1,6 @@
 // Один цикл: источники -> зёрна -> скрещивание по лестнице -> судья -> редактор.
 
-const { focusedLadder, newId, clipText } = require('./defaults');
+const { focusedLadder, newId, clipText, trimIdeas } = require('./defaults');
 const { isNearDuplicate } = require('./novelty');
 const { fetchPublic, parseFeed, parseMoex, isPublicHttp } = require('./feeds');
 const { parseJson, asList } = require('./llm');
@@ -344,7 +344,7 @@ async function runCycle(ctx) {
 
   await store.update((draft) => {
     draft.ideas.push(...created);
-    if (draft.ideas.length > 500) draft.ideas.splice(0, draft.ideas.length - 500);
+    draft.ideas = trimIdeas(draft.ideas);
   });
   await finish(store, nextCursor, null);
   await emit({ type: 'done', message: `Цикл закончен. В очередь: ${queued}.` });

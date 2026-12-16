@@ -218,11 +218,41 @@ function sanitizeSettings(input, base) {
   return settings;
 }
 
+// Потолок хранилища идей. Когда места не хватает, сначала удаляются самые старые идеи
+// из папки ШЛАК; только если шлака нет, удаляются самые старые идеи, как раньше.
+const IDEAS_MAX = 1000;
+
+function trimIdeas(ideas, max = IDEAS_MAX) {
+  const list = Array.isArray(ideas) ? ideas : [];
+  let extra = list.length - max;
+  if (extra <= 0) return list;
+  const drop = new Set();
+  const slag = list
+    .map((idea, i) => ({ idea, i }))
+    .filter((row) => row.idea && row.idea.status === 'slag')
+    .sort((a, b) => {
+      const ta = Date.parse(a.idea.createdAt || '') || 0;
+      const tb = Date.parse(b.idea.createdAt || '') || 0;
+      return ta !== tb ? ta - tb : a.i - b.i;
+    });
+  for (const row of slag) {
+    if (extra <= 0) break;
+    drop.add(row.i);
+    extra -= 1;
+  }
+  for (let i = 0; i < list.length && extra > 0; i += 1) {
+    if (drop.has(i)) continue;
+    drop.add(i);
+    extra -= 1;
+  }
+  return list.filter((_, i) => !drop.has(i));
+}
+
 function normalizeState(input) {
   const state = defaultState();
   if (!input || typeof input !== 'object') return state;
   state.settings = sanitizeSettings(input.settings, state.settings);
-  state.ideas = Array.isArray(input.ideas) ? input.ideas.slice(-500) : [];
+  state.ideas = Array.isArray(input.ideas) ? trimIdeas(input.ideas) : [];
   state.notes = Array.isArray(input.notes) ? input.notes.slice(-100) : [];
   state.events = Array.isArray(input.events) ? input.events.slice(-200) : [];
   state.corrections = (Array.isArray(input.corrections) ? input.corrections : []).slice(-50).map((row) => {
@@ -302,6 +332,8 @@ module.exports = {
   defaultState,
   sanitizeSettings,
   normalizeState,
+  trimIdeas,
+  IDEAS_MAX,
   focusedLadder,
   newId,
   clipText,

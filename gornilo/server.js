@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { openStore, publicError } = require('./lib/store');
-const { sanitizeSettings, newId, clipText } = require('./lib/defaults');
+const { sanitizeSettings, newId, clipText, trimIdeas } = require('./lib/defaults');
 const { presentState } = require('./lib/view');
 const { createLlm, llmStatus, maxCalls } = require('./lib/llm');
 const { runCycle } = require('./lib/pipeline');
@@ -414,7 +414,7 @@ async function createApp(options = {}) {
             createdAt: at,
             updatedAt: at,
           });
-          if (draft.ideas.length > 500) draft.ideas.splice(0, draft.ideas.length - 500);
+          draft.ideas = trimIdeas(draft.ideas);
           if (waiting) draft.meta.seedRush = true;
           else if (hook.configured) {
             draft.meta.cycleOpen = true;

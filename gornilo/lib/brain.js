@@ -1,6 +1,6 @@
 // Внешний мозг: пакет работы и приём готового цикла. Сеть модели отсюда не вызывается.
 
-const { focusedLadder, newId, clipText } = require('./defaults');
+const { focusedLadder, newId, clipText, trimIdeas } = require('./defaults');
 const { isNearDuplicate } = require('./novelty');
 const { isPublicHttp } = require('./feeds');
 const { collectInput, diversityLabel } = require('./pipeline');
@@ -502,7 +502,7 @@ async function applyResult({ store, body, emit, delayMs = 0 }) {
       draft.settings.ask = ask;
     }
     draft.ideas.push(...created);
-    if (draft.ideas.length > 500) draft.ideas.splice(0, draft.ideas.length - 500);
+    draft.ideas = trimIdeas(draft.ideas);
     draft.meta.ticks += 1;
     draft.meta.lastAt = now;
     draft.meta.lastError = null;
